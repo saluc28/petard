@@ -226,7 +226,13 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	// The SpiceDB files are summed up beside the policies, ahead of the
 	// evidence -v adds for the policies, so the first screen holds both.
 	if len(setup.Files) > 0 && (!*quiet || len(schemas.matches) > 0) {
-		fmt.Fprintln(stdout)
+		// The separator is for the full report, where printZanzibar opens with
+		// the file list: quiet, it opens with a blank line of its own, so a
+		// separator here would only add a stray one, a leading blank when the
+		// policy summary above printed nothing.
+		if !*quiet {
+			fmt.Fprintln(stdout)
+		}
 		printZanzibar(stdout, schemas, patterns, pr)
 	}
 	printEvidence(stdout, cited, style, *quiet)

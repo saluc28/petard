@@ -564,6 +564,37 @@ func TestRunQuietPrintsSpiceDBMatches(t *testing.T) {
 	}
 }
 
+// Quiet, a mixed run whose policies report nothing reads like the SpiceDB
+// files alone: the policy summary prints nothing, so a separator before the
+// SpiceDB section would open the output with a stray blank line.
+func TestRunQuietMixedRunReadsLikeTheSpiceDBFilesAlone(t *testing.T) {
+	policy := filepath.Join(t.TempDir(), "allow.rego")
+	source := `package p
+
+# METADATA
+# entrypoint: true
+allow := true
+`
+	if err := os.WriteFile(policy, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var mixed, alone, stderr bytes.Buffer
+	if code := Run([]string{"-quiet", policy, spicedbFixture}, &mixed, &stderr); code != exitFound {
+		t.Fatalf("mixed exit code = %d, want %d (stderr: %s)", code, exitFound, stderr.String())
+	}
+	if code := Run([]string{"-quiet", spicedbFixture}, &alone, &stderr); code != exitFound {
+		t.Fatalf("alone exit code = %d, want %d (stderr: %s)", code, exitFound, stderr.String())
+	}
+
+	if strings.HasPrefix(mixed.String(), "\n\n") {
+		t.Errorf("the quiet mixed run opens with a blank line:\n%q", mixed.String())
+	}
+	if mixed.String() != alone.String() {
+		t.Errorf("the quiet mixed run does not read like the SpiceDB files alone:\nmixed: %q\nalone: %q", mixed.String(), alone.String())
+	}
+}
+
 // A run over policies and SpiceDB files sums up both before it says where the
 // rest is, and a run over SpiceDB files alone, when it found escalations, offers
 // -v for the writes behind them.
