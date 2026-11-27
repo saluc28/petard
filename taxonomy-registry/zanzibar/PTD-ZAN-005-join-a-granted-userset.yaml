@@ -1,4 +1,4 @@
-schema_version: 2
+schema_version: 3
 
 id: PTD-ZAN-005
 name: join-a-granted-userset
@@ -51,24 +51,51 @@ mechanism:
     matches a subject against the members a userset resolves to). The coalition writes
     `team:design#member@attacker`, becomes a member, and holds `viewer` of the document through the
     grant the document already made to the team. The decisive write is the join.
-  example: |
-    schema: |-
-      definition user {}
+  example:
+    validation: |
+      schema: |-
+        definition user {}
 
-      definition team {
-        relation member: user
-      }
+        definition team {
+          relation member: user
+        }
 
-      definition document {
-        relation viewer: user | team#member
-        permission view = viewer
-      }
-    relationships: |-
-      document:roadmap#viewer@team:design#member
-      team:design#member@user:mallory
-    assertions:
-      assertTrue:
-        - document:roadmap#view@user:mallory
+        definition document {
+          relation viewer: user | team#member
+          permission view = viewer
+        }
+      relationships: |-
+        document:roadmap#viewer@team:design#member
+        team:design#member@user:mallory
+      assertions:
+        assertTrue:
+          - document:roadmap#view@user:mallory
+    store: |
+      model: |
+        model
+          schema 1.1
+        type user
+        type team
+          relations
+            define member: [user]
+        type document
+          relations
+            define viewer: [user, team#member]
+            define view: viewer
+      tuples:
+        - user: team:design#member
+          relation: viewer
+          object: document:roadmap
+        - user: user:mallory
+          relation: member
+          object: team:design
+      tests:
+        - name: a member of a team the document grants to
+          check:
+            - user: user:mallory
+              object: document:roadmap
+              assertions:
+                view: true
   example_note: >
     The roadmap grants `viewer` to the members of the design team, mallory is a member, and so
     `view` of the roadmap is true for mallory, through the team. Held with zed v1.2.1.

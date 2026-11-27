@@ -1,4 +1,4 @@
-schema_version: 2
+schema_version: 3
 
 id: PTD-ZAN-007
 name: weaker-gate-on-stronger-write
@@ -50,22 +50,46 @@ mechanism:
     `edit`. The gate asked for the weaker permission and the write granted the stronger. The
     decisive write is the self-written editor, allowed by a gate that is a permission the coalition
     held.
-  example: |
-    schema: |-
-      definition user {}
+  example:
+    validation: |
+      schema: |-
+        definition user {}
 
-      definition document {
-        relation editor: user
-        relation viewer: user
-        permission edit = editor
-        permission view = viewer + edit
-      }
-    relationships: |-
-      document:roadmap#editor@user:mallory
-    assertions:
-      assertTrue:
-        - document:roadmap#edit@user:mallory
-        - document:roadmap#view@user:mallory
+        definition document {
+          relation editor: user
+          relation viewer: user
+          permission edit = editor
+          permission view = viewer + edit
+        }
+      relationships: |-
+        document:roadmap#editor@user:mallory
+      assertions:
+        assertTrue:
+          - document:roadmap#edit@user:mallory
+          - document:roadmap#view@user:mallory
+    store: |
+      model: |
+        model
+          schema 1.1
+        type user
+        type document
+          relations
+            define editor: [user]
+            define viewer: [user]
+            define edit: editor
+            define view: viewer or edit
+      tuples:
+        - user: user:mallory
+          relation: editor
+          object: document:roadmap
+      tests:
+        - name: an editor holds edit and view
+          check:
+            - user: user:mallory
+              object: document:roadmap
+              assertions:
+                edit: true
+                view: true
   example_note: >
     The written editor gives mallory `edit`, and `view` with it. The write model is what says a
     viewer, holding only `view`, could write this editor for itself, promoting `view` into `edit`.

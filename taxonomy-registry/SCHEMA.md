@@ -1,6 +1,6 @@
-# Registry schema, v2
+# Registry schema, v3
 
-> The fields of an instance file. `schema_version: 2` is mandatory in every one of them.
+> The fields of an instance file. `schema_version: 3` is mandatory in every one of them.
 >
 > Changing this schema means bumping `schema_version` and writing the migration. Do not do it
 > before there are at least three patterns: freezing a schema on a single example is the
@@ -12,7 +12,7 @@
 
 | Field | Type | What |
 |---|---|---|
-| `schema_version` | int | `2` |
+| `schema_version` | int | `3` |
 | `id` | string | `PTD-<ENGINE>-<NNN>`. Stable forever: it ends up in the properties of exported edges and in saved Cypher queries |
 | `name` | slug | kebab-case, used in logs and in test names |
 | `title` | string | one readable line |
@@ -147,13 +147,19 @@ Most fields mean the same thing whatever the engine. These do not, and say so pe
 | Field | `opa` | `zanzibar` |
 |---|---|---|
 | `front_ends` | absent | the products the instance applies to, as `[spicedb, openfga]`; how they differ goes in `notes` |
-| `mechanism.example` | Rego that compiles | a validation file that `zed validate` accepts: `schema`, `relationships` and `assertions` |
+| `mechanism.example` | Rego that compiles | `validation`, a validation file that `zed validate` accepts (`schema`, `relationships`, `assertions`), and `store`, a store file that `fga model test` accepts (`model`, `tuples`, `tests`) |
 | `detection.ast_source`, `detection.confidence` | as above | absent: the schema declares its subjects, and there is no AST to choose between |
 | `detection.requires` | `binding-resolution`, `rule-graph`, `concrete-data`, `taint`, `enforcement-point` | `relationships`, the relationships of a validation file or the tuples of a store file; `assertions`, the checks it asserts with the context they supply; `caveat-evaluation`, the caveats evaluated in the product's own environment; `write-model`, who writes which relation |
 | `fixture` | `bundle`, `scenario`, `pep`, `case`, `counter_case`, `expected` | `validation`, the validation file, `store`, the store file of OpenFGA, then `case`, `counter_case`, `expected` |
 | `false_positives[].case` | `policy`, `data`, `write_model` | `validation`, a validation file written inline, and `store`, a store file written inline, each holding the condition and nothing else |
 
 `reports` and `note` of a case mean the same for every engine.
+
+## Migration from v2
+
+An entry of version 2 is an entry of version 3 with its `schema_version` changed. Version 3 gives
+each `zanzibar` entry's `mechanism.example` an OpenFGA `store` beside the SpiceDB `validation`, so
+the worked example reads for both products, and changes nothing for `opa`.
 
 ## Migration from v1
 

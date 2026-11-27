@@ -26,7 +26,7 @@ import (
 )
 
 // SchemaVersion is the registry format this package reads.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 // StatusVerified is the status a pattern reaches when its declared false
 // positives have been settled as well as found, which is what MeasurementCase
@@ -189,7 +189,7 @@ func LoadRegistry(fsys fs.FS) ([]Pattern, error) {
 			return nil, fmt.Errorf("taxonomy: parsing %s: %w", file, err)
 		}
 		if pattern.SchemaVersion != SchemaVersion {
-			return nil, fmt.Errorf("taxonomy: %s is schema version %d, this reads %d (an entry of version 1 is one of version 2 with its schema_version changed)", file, pattern.SchemaVersion, SchemaVersion)
+			return nil, fmt.Errorf("taxonomy: %s is schema version %d, this reads %d (SCHEMA.md gives the migration)", file, pattern.SchemaVersion, SchemaVersion)
 		}
 		if pattern.ID == "" {
 			return nil, fmt.Errorf("taxonomy: %s has no id, and the id is what the findings are filed under", file)

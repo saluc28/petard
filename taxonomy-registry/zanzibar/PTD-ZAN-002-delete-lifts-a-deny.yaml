@@ -1,4 +1,4 @@
-schema_version: 2
+schema_version: 3
 
 id: PTD-ZAN-002
 name: delete-lifts-a-deny
@@ -49,24 +49,51 @@ mechanism:
     `view` and is `banned` does not hold `access`. Deleting the `banned` relationship removes it
     from the subtracted set, and `access` holds for that subject with nothing else changed. The
     decisive write is the delete.
-  example: |
-    schema: |-
-      definition user {}
+  example:
+    validation: |
+      schema: |-
+        definition user {}
 
-      definition document {
-        relation viewer: user
-        relation banned: user
-        permission view = viewer
-        permission access = view - banned
-      }
-    relationships: |-
-      document:roadmap#viewer@user:mallory
-      document:roadmap#banned@user:mallory
-    assertions:
-      assertTrue:
-        - document:roadmap#view@user:mallory
-      assertFalse:
-        - document:roadmap#access@user:mallory
+        definition document {
+          relation viewer: user
+          relation banned: user
+          permission view = viewer
+          permission access = view - banned
+        }
+      relationships: |-
+        document:roadmap#viewer@user:mallory
+        document:roadmap#banned@user:mallory
+      assertions:
+        assertTrue:
+          - document:roadmap#view@user:mallory
+        assertFalse:
+          - document:roadmap#access@user:mallory
+    store: |
+      model: |
+        model
+          schema 1.1
+        type user
+        type document
+          relations
+            define viewer: [user]
+            define banned: [user]
+            define view: viewer
+            define access: view but not banned
+      tuples:
+        - user: user:mallory
+          relation: viewer
+          object: document:roadmap
+        - user: user:mallory
+          relation: banned
+          object: document:roadmap
+      tests:
+        - name: a banned viewer is kept out
+          check:
+            - user: user:mallory
+              object: document:roadmap
+              assertions:
+                view: true
+                access: false
   example_note: >
     Mallory views the roadmap and is banned, so `view` is true and `access` is false. Delete
     `document:roadmap#banned@user:mallory` and `access` becomes true: the same check, with the one

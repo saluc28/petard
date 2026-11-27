@@ -1,4 +1,4 @@
-schema_version: 2
+schema_version: 3
 
 id: PTD-ZAN-008
 name: self-write-behind-open-gate
@@ -47,19 +47,40 @@ mechanism:
     `view` to hold for that subject. Nothing on the object was required to make the write, so the
     decision that `view` holds rests entirely on a relationship the checked subject controls. The
     decisive write is the self-written viewer behind the open gate.
-  example: |
-    schema: |-
-      definition user {}
+  example:
+    validation: |
+      schema: |-
+        definition user {}
 
-      definition document {
-        relation viewer: user
-        permission view = viewer
-      }
-    relationships: |-
-      document:roadmap#viewer@user:mallory
-    assertions:
-      assertTrue:
-        - document:roadmap#view@user:mallory
+        definition document {
+          relation viewer: user
+          permission view = viewer
+        }
+      relationships: |-
+        document:roadmap#viewer@user:mallory
+      assertions:
+        assertTrue:
+          - document:roadmap#view@user:mallory
+    store: |
+      model: |
+        model
+          schema 1.1
+        type user
+        type document
+          relations
+            define viewer: [user]
+            define view: viewer
+      tuples:
+        - user: user:mallory
+          relation: viewer
+          object: document:roadmap
+      tests:
+        - name: the written viewer holds view
+          check:
+            - user: user:mallory
+              object: document:roadmap
+              assertions:
+                view: true
   example_note: >
     The written viewer gives mallory `view`. The write model is what says mallory could write this
     for itself behind a gate that asks for nothing. Held with zed v1.2.1.

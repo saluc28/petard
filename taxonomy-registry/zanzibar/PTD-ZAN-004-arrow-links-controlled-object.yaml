@@ -1,4 +1,4 @@
-schema_version: 2
+schema_version: 3
 
 id: PTD-ZAN-004
 name: arrow-links-controlled-object
@@ -50,26 +50,55 @@ mechanism:
     viewer, so it holds `view` on the folder. It then writes `document#parent@folder`, and the
     arrow carries the folder's `view` to the document. The decisive write is the parent link; the
     folder and its viewer are setup the witness records before it.
-  example: |
-    schema: |-
-      definition user {}
+  example:
+    validation: |
+      schema: |-
+        definition user {}
 
-      definition folder {
-        relation viewer: user
-        permission view = viewer
-      }
+        definition folder {
+          relation viewer: user
+          permission view = viewer
+        }
 
-      definition document {
-        relation parent: folder
-        relation viewer: user
-        permission view = viewer + parent->view
-      }
-    relationships: |-
-      folder:shared#viewer@user:mallory
-      document:roadmap#parent@folder:shared
-    assertions:
-      assertTrue:
-        - document:roadmap#view@user:mallory
+        definition document {
+          relation parent: folder
+          relation viewer: user
+          permission view = viewer + parent->view
+        }
+      relationships: |-
+        folder:shared#viewer@user:mallory
+        document:roadmap#parent@folder:shared
+      assertions:
+        assertTrue:
+          - document:roadmap#view@user:mallory
+    store: |
+      model: |
+        model
+          schema 1.1
+        type user
+        type folder
+          relations
+            define viewer: [user]
+            define view: viewer
+        type document
+          relations
+            define parent: [folder]
+            define viewer: [user]
+            define view: viewer or view from parent
+      tuples:
+        - user: user:mallory
+          relation: viewer
+          object: folder:shared
+        - user: folder:shared
+          relation: parent
+          object: document:roadmap
+      tests:
+        - name: the view of a folder carries to the document in it
+          check:
+            - user: user:mallory
+              object: document:roadmap
+              assertions:
+                view: true
   example_note: >
     Mallory views the folder, the roadmap's parent is that folder, and so `view` of the roadmap is
     true for mallory, carried across the arrow. Held with zed v1.2.1.

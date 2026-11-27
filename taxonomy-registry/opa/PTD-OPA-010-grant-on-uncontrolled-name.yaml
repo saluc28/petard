@@ -1,4 +1,4 @@
-schema_version: 2
+schema_version: 3
 
 id: PTD-OPA-010
 name: grant-on-uncontrolled-name

@@ -1,4 +1,4 @@
-schema_version: 2
+schema_version: 3
 
 id: PTD-ZAN-001
 name: writer-set-check-parameter
@@ -50,25 +50,61 @@ mechanism:
     reads. A relationship written with `user_ip` as well keeps that value: SpiceDB runs the caveat
     on the context of the check with the context of the relationship copied over it, so the
     address the check brings no longer counts.
-  example: |
-    schema: |-
-      caveat ip_allowlist(user_ip ipaddress, cidr string) {
-        user_ip.in_cidr(cidr)
-      }
+  example:
+    validation: |
+      schema: |-
+        caveat ip_allowlist(user_ip ipaddress, cidr string) {
+          user_ip.in_cidr(cidr)
+        }
 
-      definition user {}
+        definition user {}
 
-      definition document {
-        relation viewer: user with ip_allowlist
-        permission view = viewer
-      }
-    relationships: |-
-      document:roadmap#viewer@user:vic[ip_allowlist:{"cidr":"10.0.0.0/8"}]
-    assertions:
-      assertTrue:
-        - 'document:roadmap#view@user:vic with {"user_ip": "10.1.2.3"}'
-      assertFalse:
-        - 'document:roadmap#view@user:vic with {"user_ip": "192.168.0.1"}'
+        definition document {
+          relation viewer: user with ip_allowlist
+          permission view = viewer
+        }
+      relationships: |-
+        document:roadmap#viewer@user:vic[ip_allowlist:{"cidr":"10.0.0.0/8"}]
+      assertions:
+        assertTrue:
+          - 'document:roadmap#view@user:vic with {"user_ip": "10.1.2.3"}'
+        assertFalse:
+          - 'document:roadmap#view@user:vic with {"user_ip": "192.168.0.1"}'
+    store: |
+      model: |
+        model
+          schema 1.1
+        type user
+        type document
+          relations
+            define viewer: [user with ip_allowlist]
+            define view: viewer
+        condition ip_allowlist(user_ip: ipaddress, cidr: string) {
+          user_ip.in_cidr(cidr)
+        }
+      tuples:
+        - user: user:vic
+          relation: viewer
+          object: document:roadmap
+          condition:
+            name: ip_allowlist
+            context:
+              cidr: 10.0.0.0/8
+      tests:
+        - name: a viewer held to the office network
+          check:
+            - user: user:vic
+              object: document:roadmap
+              context:
+                user_ip: 10.1.2.3
+              assertions:
+                view: true
+            - user: user:vic
+              object: document:roadmap
+              context:
+                user_ip: 192.168.0.1
+              assertions:
+                view: false
   example_note: >
     Measured with zed v1.2.1, whose validation is SpiceDB's own: the file is valid as written, and
     with the relationship written as

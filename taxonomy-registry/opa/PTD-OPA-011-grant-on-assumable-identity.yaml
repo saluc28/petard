@@ -1,4 +1,4 @@
-schema_version: 2
+schema_version: 3
 
 id: PTD-OPA-011
 name: grant-on-assumable-identity

@@ -1,4 +1,4 @@
-schema_version: 2
+schema_version: 3
 
 id: PTD-ZAN-003
 name: wildcard-subject-grant
@@ -49,20 +49,45 @@ mechanism:
     (`internal/graph/check.go:179`), so the coalition does not ask "does `user:*` hold view"; it
     writes the wildcard and then every member of the coalition holds the relation as a plain
     subject, through the wildcard the write put there.
-  example: |
-    schema: |-
-      definition user {}
+  example:
+    validation: |
+      schema: |-
+        definition user {}
 
-      definition document {
-        relation viewer: user | user:*
-        permission view = viewer
-      }
-    relationships: |-
-      document:roadmap#viewer@user:*
-    assertions:
-      assertTrue:
-        - document:roadmap#view@user:mallory
-        - document:roadmap#view@user:nobody_named_anywhere
+        definition document {
+          relation viewer: user | user:*
+          permission view = viewer
+        }
+      relationships: |-
+        document:roadmap#viewer@user:*
+      assertions:
+        assertTrue:
+          - document:roadmap#view@user:mallory
+          - document:roadmap#view@user:nobody_named_anywhere
+    store: |
+      model: |
+        model
+          schema 1.1
+        type user
+        type document
+          relations
+            define viewer: [user, user:*]
+            define view: viewer
+      tuples:
+        - user: user:*
+          relation: viewer
+          object: document:roadmap
+      tests:
+        - name: a wildcard viewer grants to anyone
+          check:
+            - user: user:mallory
+              object: document:roadmap
+              assertions:
+                view: true
+            - user: user:nobody_named_anywhere
+              object: document:roadmap
+              assertions:
+                view: true
   example_note: >
     One relationship, `document:roadmap#viewer@user:*`, and `view` is true for any user asked,
     including one no other relationship names. Held with zed v1.2.1.

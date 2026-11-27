@@ -1,4 +1,4 @@
-schema_version: 2
+schema_version: 3
 
 id: PTD-ZAN-006
 name: delegation-not-narrowed
@@ -50,19 +50,40 @@ mechanism:
     `editor` for a second subject it controls, a fresh account that never held `view`, and that
     subject holds `edit = owner + editor`. The decisive write is the editor written for the other,
     and the writer lacked `edit` on the state just before it.
-  example: |
-    schema: |-
-      definition user {}
+  example:
+    validation: |
+      schema: |-
+        definition user {}
 
-      definition document {
-        relation editor: user
-        permission edit = editor
-      }
-    relationships: |-
-      document:roadmap#editor@user:sybil
-    assertions:
-      assertTrue:
-        - document:roadmap#edit@user:sybil
+        definition document {
+          relation editor: user
+          permission edit = editor
+        }
+      relationships: |-
+        document:roadmap#editor@user:sybil
+      assertions:
+        assertTrue:
+          - document:roadmap#edit@user:sybil
+    store: |
+      model: |
+        model
+          schema 1.1
+        type user
+        type document
+          relations
+            define editor: [user]
+            define edit: editor
+      tuples:
+        - user: user:sybil
+          relation: editor
+          object: document:roadmap
+      tests:
+        - name: the written editor holds edit
+          check:
+            - user: user:sybil
+              object: document:roadmap
+              assertions:
+                edit: true
   example_note: >
     The written editor grants `edit` to the subject it names, `user:sybil`, whoever wrote it and
     whatever they held. The write model is what says a view-holder could write this for a sybil that

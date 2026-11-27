@@ -67,6 +67,10 @@
 
 ### Changed
 
+- The registry is at schema version 3: each Zanzibar pattern's `mechanism.example` carries an
+  OpenFGA `store` beside the SpiceDB `validation`, so the worked example reads for both products. An
+  entry of version 2 is one of version 3 with its `schema_version` changed; a custom registry needs
+  its entries bumped.
 - A `petard analyze` report points at `petard why <finding>` when it finds escalations, and a run
   that finds no policy and no schema names what petard reads (Rego, SpiceDB `.zed`, OpenFGA `.fga`)
   and points at `petard demo`, instead of reporting only a missing Rego file.

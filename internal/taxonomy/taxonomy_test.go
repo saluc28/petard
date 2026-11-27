@@ -10,7 +10,7 @@ import (
 
 // minimal is the smallest pattern file the loader accepts, for an engine.
 func minimal(id, engine string) *fstest.MapFile {
-	return &fstest.MapFile{Data: []byte("schema_version: 2\nid: " + id + "\nengine: " + engine + "\ncloses: it\n")}
+	return &fstest.MapFile{Data: []byte("schema_version: 3\nid: " + id + "\nengine: " + engine + "\ncloses: it\n")}
 }
 
 // The registry built into the binary is read whole, every engine under its own
