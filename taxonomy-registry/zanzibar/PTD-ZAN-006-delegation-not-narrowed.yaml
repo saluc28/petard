@@ -9,7 +9,7 @@ closes: >
   hand the grant to someone who never passed the gate, so a self-only subject closes the pattern.
 engine: zanzibar
 front_ends: [spicedb, openfga]
-status: implemented
+status: verified
 
 category:
   id: DELEGATION-NOT-NARROWED

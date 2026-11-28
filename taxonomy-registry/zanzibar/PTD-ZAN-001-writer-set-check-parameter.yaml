@@ -8,7 +8,7 @@ closes: >
   supplies closes it: neither SpiceDB nor OpenFGA refuses a parameter the condition declares.
 engine: zanzibar
 front_ends: [spicedb, openfga]
-status: implemented
+status: verified
 
 category:
   id: SELF-ASSERTED-EXEMPTION

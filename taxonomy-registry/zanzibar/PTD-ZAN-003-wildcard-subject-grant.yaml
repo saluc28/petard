@@ -9,7 +9,7 @@ closes: >
   opens it, so a relation written without it closes the pattern.
 engine: zanzibar
 front_ends: [spicedb, openfga]
-status: implemented
+status: verified
 
 category:
   id: GLOBAL-SWITCH

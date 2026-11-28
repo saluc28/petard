@@ -9,7 +9,7 @@ closes: >
   what opens it, so a relation with no delete rule closes the pattern.
 engine: zanzibar
 front_ends: [spicedb, openfga]
-status: implemented
+status: verified
 
 category:
   id: FAIL-OPEN-ON-ABSENCE

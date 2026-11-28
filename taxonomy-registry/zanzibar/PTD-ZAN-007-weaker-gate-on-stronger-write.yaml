@@ -9,7 +9,7 @@ closes: >
   what splits them, so a gate no weaker than the raise closes the pattern.
 engine: zanzibar
 front_ends: [spicedb, openfga]
-status: implemented
+status: verified
 
 category:
   id: SPLIT-GRANT

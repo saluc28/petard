@@ -9,7 +9,7 @@ closes: >
   subject is what lets a subject grant itself, so a gated write closes the pattern.
 engine: zanzibar
 front_ends: [spicedb, openfga]
-status: implemented
+status: verified
 
 category:
   id: ATTR-SELF-WRITE

@@ -71,6 +71,9 @@
   OpenFGA `store` beside the SpiceDB `validation`, so the worked example reads for both products. An
   entry of version 2 is one of version 3 with its `schema_version` changed; a custom registry needs
   its entries bumped.
+- The eight Zanzibar patterns, `PTD-ZAN-001` to `PTD-ZAN-008`, are `verified` rather than
+  `implemented`: each is held to SpiceDB's and OpenFGA's own checkers on its fixtures, and its
+  declared false positives are settled.
 - A `petard analyze` report points at `petard why <finding>` when it finds escalations, and a run
   that finds no policy and no schema names what petard reads (Rego, SpiceDB `.zed`, OpenFGA `.fga`)
   and points at `petard demo`, instead of reporting only a missing Rego file.
