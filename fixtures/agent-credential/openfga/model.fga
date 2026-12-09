@@ -1,0 +1,33 @@
+# An agent platform whose sessions call tools, and whose tools hold a stored
+# credential a maintainer may read. A subject is the object id of the workload
+# identity in the directory, the way the platform names a non-human principal.
+#
+# The model is sound on its own: a session calls a tool it is registered to call,
+# an observer may audit a tool without calling it, and a maintainer configures a
+# tool and reads the credential stored on it. The defect is in writes.yaml beside
+# this file: any session may register a sub-session it spawns as a caller of any
+# tool, and whoever can invoke a tool may add itself as its maintainer. The first
+# delegates a tool the delegating side never held; the second lets the weaker
+# permission write the stronger one in, up to the credential.
+model
+  schema 1.1
+
+type user
+
+type agent_session
+  relations
+    define member: [user]
+
+type tool
+  relations
+    define observer: [user, agent_session#member]
+    define caller: [agent_session#member]
+    define maintainer: [user, agent_session#member]
+    define invoke: caller or maintainer
+    define configure: maintainer
+    define audit: observer or invoke
+
+type credential
+  relations
+    define stored_on: [tool]
+    define read: maintainer from stored_on
