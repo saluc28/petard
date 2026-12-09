@@ -1,9 +1,11 @@
 # Petard
 
+[![Release](https://img.shields.io/github/v/release/saluc28/petard?sort=semver)](https://github.com/saluc28/petard/releases/latest)
 [![Tests](https://github.com/saluc28/petard/actions/workflows/test.yml/badge.svg)](https://github.com/saluc28/petard/actions/workflows/test.yml)
 [![Lint](https://github.com/saluc28/petard/actions/workflows/lint.yml/badge.svg)](https://github.com/saluc28/petard/actions/workflows/lint.yml)
 [![Security](https://github.com/saluc28/petard/actions/workflows/security.yml/badge.svg)](https://github.com/saluc28/petard/actions/workflows/security.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/saluc28/petard.svg)](https://pkg.go.dev/github.com/saluc28/petard)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 An authorization system answers who has access now: OPA evaluates a decision, SpiceDB and OpenFGA
 answer a check. Petard asks who can change that answer without changing the policy: by writing the
@@ -148,6 +150,42 @@ path along every escalation, and fails if it will not walk one.
 
 [docs/opa.md](docs/opa.md#bloodhound) has the command, what it prints, and what the Entity Panel
 of an escalation says.
+
+## An agent reaching a credential
+
+Agents act under their own identities, spawn sessions that act for them, and reach tools that
+hold credentials. `fixtures/agent-credential` is an OpenFGA model of such a platform, written by
+hand. A session calls a tool it is registered to call, an observer audits a tool without calling
+it, and a maintainer configures a tool and reads the credential stored on it. On its own the model
+is sound.
+
+The defect is in the write model, in two rules that compose. Any session may register a session it
+spawns as a caller of a tool, so it hands a sub-agent a tool the delegating side never held.
+Whoever can invoke a tool may add itself as a maintainer, so the weaker permission writes the
+stronger relation in, and a maintainer reads the credential on the tool.
+
+```
+petard analyze fixtures/agent-credential/openfga
+```
+
+The assistant in the store may only audit the deploy tool. Petard reports that it raises `read` on
+`credential:prod-api-key` in two writes it is allowed to make: it delegates its own session a
+caller of the tool, which gives it invoke, and then writes itself a maintainer, which gives it
+configure and the credential. It names three escalations under this: a delegation that does not
+narrow (`PTD-ZAN-006`), a weaker permission that gates a stronger write (`PTD-ZAN-007`), and the
+maintainer set the credential grants read to, which the coalition joins (`PTD-ZAN-005`).
+
+The model carries an identity map: each principal is a service principal in a directory, named by
+its object id. `petard export` writes the escalations as graph edges, with an `ActsAs` edge keyed
+by that id. Loaded beside a directory collection that holds the assistant's account, the edges join
+the account to the escalation by its id, and pathfinding in BloodHound reaches the production
+credential from whoever can take over that account. Petard reads the OpenFGA model, not the
+directory collection beside it.
+
+![An agent reaching a credential](docs/assets/agent-credential.png)
+
+[fixtures/agent-credential/EXPECTED.md](fixtures/agent-credential/EXPECTED.md) is what the analysis
+has to find, write by write.
 
 ## In a pipeline
 
