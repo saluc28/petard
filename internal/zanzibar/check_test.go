@@ -466,6 +466,68 @@ func TestCheckALoopWhereSpiceDBWaitsForEveryResult(t *testing.T) {
 	}
 }
 
+// An all arrow asks its target on every object it walks, even after one of them has
+// answered no: SpiceDB sends them on together and fails the arrow if any of them fails
+// (internal/graph/check.go:859-888 at v1.57.1). A folder that only loops, beside one with
+// no member at all, fails the check in either order, and so does an exclusion that
+// subtracts the arrow. zed validate v1.2.1 answered max depth exceeded for each of these.
+// Where both folders grant, one with a loop behind its grant, SpiceDB stops each folder at
+// its first grant, and the arrow holds.
+func TestCheckAnAllArrowAsksEveryObjectItWalks(t *testing.T) {
+	folder := &Type{
+		Name:        "folder",
+		Relations:   []*Relation{{Name: "member", Allowed: []Allowed{{Type: "user"}, {Type: "folder", Relation: "member"}}}},
+		Permissions: []*Permission{{Name: "read", Expr: Computed{Name: "member"}}},
+	}
+	doc := &Type{
+		Name: "doc",
+		Relations: []*Relation{
+			{Name: "parent", Allowed: []Allowed{{Type: "folder"}}},
+			{Name: "owner", Allowed: []Allowed{{Type: "user"}}},
+		},
+		Permissions: []*Permission{
+			{Name: "view", Expr: Arrow{Through: "parent", Target: "read", All: true}},
+			{Name: "edit", Expr: Exclusion{Base: Computed{Name: "owner"}, Subtracted: []Expr{Arrow{Through: "parent", Target: "read", All: true}}}},
+		},
+	}
+	model, err := NewModel([]*Type{{Name: "user"}, folder, doc}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loopOnly := []Relationship{rel("folder:f1", "member", "folder:f3#member"), rel("folder:f3", "member", "folder:f1#member")}
+	emptyFirst := append([]Relationship{rel("doc:d", "parent", "folder:f2"), rel("doc:d", "parent", "folder:f1"), rel("doc:d", "owner", "user:attacker")}, loopOnly...)
+	loopFirst := append([]Relationship{rel("doc:d", "parent", "folder:f1"), rel("doc:d", "parent", "folder:f2"), rel("doc:d", "owner", "user:attacker")}, loopOnly...)
+	bothGrant := []Relationship{
+		rel("doc:d", "parent", "folder:f1"), rel("doc:d", "parent", "folder:f2"),
+		rel("folder:f1", "member", "user:attacker"), rel("folder:f1", "member", "folder:f3#member"), rel("folder:f3", "member", "folder:f1#member"),
+		rel("folder:f2", "member", "user:attacker"),
+	}
+	tests := []struct {
+		name   string
+		tuples []Relationship
+		ask    string
+		want   Level
+		cycle  bool
+	}{
+		{name: "the folder with no member first", tuples: emptyFirst, ask: "view", want: No, cycle: true},
+		{name: "the looping folder first", tuples: loopFirst, ask: "view", want: No, cycle: true},
+		{name: "an exclusion subtracting it, the folder with no member first", tuples: emptyFirst, ask: "edit", want: No, cycle: true},
+		{name: "an exclusion subtracting it, the looping folder first", tuples: loopFirst, ask: "edit", want: No, cycle: true},
+		{name: "each folder stops at its first grant", tuples: bothGrant, ask: "view", want: Yes},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := NewChecker(model, tt.tuples, nil, time.Unix(0, 0)).Check(object("doc:d"), tt.ask, subjectOf("user:attacker"), nil)
+			if err != nil {
+				t.Fatalf("Check: %v", err)
+			}
+			if got.Level != tt.want || got.Cycle != tt.cycle {
+				t.Errorf("Check() = %s (cycle %v), want %s (cycle %v)", got.Level, got.Cycle, tt.want, tt.cycle)
+			}
+		})
+	}
+}
+
 // A product's walk decides what a loop on the subtracted side comes to. A loop it walks
 // to a fixpoint, or leaves behind a caveat that fails, is no reason to refuse: the
 // exclusion reads the real answer. A loop behind a caveat nothing decides stays open,

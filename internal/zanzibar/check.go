@@ -517,7 +517,11 @@ func (c *Checker) arrow(resource Object, a Arrow, subject Subject) (Level, cuts,
 			return No, 0, err
 		}
 		level, cycle = how.combine(level, got), cycle|cut
-		if level == how.decided && (how.decided == No || c.endsAt(level)) {
+		// An all arrow asks every object it walks, an object that answers no included:
+		// SpiceDB sends them on together, waits for each answer, and fails the arrow if
+		// any of them fails (internal/graph/check.go:859-888 at v1.57.1). Stopping at the
+		// first no would make the answer turn on the order the objects are stored in.
+		if !a.All && level == how.decided && c.endsAt(level) {
 			break
 		}
 	}
