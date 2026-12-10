@@ -11,9 +11,11 @@ import (
 // each round until none changes the state, and claims the result is the one
 // greatest element. This checks that claim the other way: it explores every
 // reachable state, by every sequence of writes, and for every object and name
-// takes the highest level the coalition reaches anywhere. If the saturated
-// state is the greatest element, the two agree on every question. A fault in
-// the search of either shows up here; the move relation they share rests on the
+// takes the highest level the coalition reaches anywhere, as the product reads
+// it. If the saturated state is the greatest element, the two agree on every
+// question that meets no loop the product fails on; the closure reads loops as
+// the least fixpoint does, and answers higher on one that does. A fault in the
+// search of either shows up here; the move relation they share rests on the
 // checker, held to SpiceDB in spicedb/schema_oracle_test.go.
 func assertSaturated(t *testing.T, model *Model, wm *WriteModel, caveats CaveatEvaluator, start []Relationship, coalition []Object, reach *Reach) {
 	t.Helper()

@@ -158,15 +158,18 @@ func escalationsScoped(model *Model, wm *WriteModel, caveats CaveatEvaluator, st
 //
 // On the saturation path, where E1 holds and no creation writes a negative tuple,
 // every move only raises a permission, so the reachable states have one greatest
-// element. Saturation reaches it without the bounded search's walk over the
-// orderings of writes, which is where that search blows up when many writes are
-// available at once. A target not above its starting level in the greatest state
-// is not above it in any reachable state, bounded ones included, so it can never
-// be raised and is dropped; when none survives, the caller skips the search
-// entirely. This rests on the greatest-element property the brute-force oracle
-// holds the saturation to (assertSaturated in closure_oracle_test.go): the
-// targets dropped are exactly those the search would return nothing for, so the
-// witnesses are unchanged.
+// element. That holds with loops read as the least fixpoint reads them, the
+// reading saturation uses (engine.boundingModel); SpiceDB can answer lower, since
+// a write that closes a loop it fails on lowers a check that held before it.
+// Saturation reaches the greatest element without the bounded search's walk over
+// the orderings of writes, which is where that search blows up when many writes
+// are available at once. A target not above its starting level in the greatest
+// state is above it in no reachable state, as the least fixpoint reads it or as
+// the product does, bounded states included, so it can never be raised and is
+// dropped; when none survives, the caller skips the search entirely. This rests on
+// the greatest-element property the brute-force oracle holds the saturation to
+// (assertSaturated in closure_oracle_test.go): every target dropped is one the
+// search would return nothing for, so the witnesses are unchanged.
 //
 // When mixed is given, a non-empty set of writable relations that break E1, the
 // scoped proposal search still takes the saturation path for a search in which
@@ -220,10 +223,11 @@ func allCandidates(targets []target) map[string]target {
 }
 
 // raisedInState keeps the targets above their starting level in a saturated
-// state, the greatest the coalition can reach. One not raised there is raised in
-// no reachable state, so it is dropped and the search never weighs it.
+// state, the greatest the coalition can reach, read as saturation reached it. One
+// not raised there is raised in no reachable state, so it is dropped and the
+// search never weighs it.
 func (e *engine) raisedInState(state *stateSet, objects []Object, targets []target, before map[string]Level) (map[string]target, error) {
-	checker := NewChecker(e.model, state.list(), e.caveats, e.opts.now())
+	checker := NewChecker(e.boundingModel(), state.list(), e.caveats, e.opts.now())
 	raised := make(map[string]target, len(targets))
 	for _, q := range targets {
 		lvl, err := e.coalitionLevel(checker, q.resource, q.name, objects)

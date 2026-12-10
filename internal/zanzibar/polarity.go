@@ -4,8 +4,9 @@ import "fmt"
 
 // polarity is how a relation enters a permission: an occurrence is positive when
 // adding a tuple of the relation can only raise the permission, negative when
-// adding one can only lower it. Exclusion flips it; an all arrow makes the
-// walked relation neither, which the analysis records as mixedAll.
+// adding one can only lower it, with loops read as the least fixpoint reads them
+// (engine.boundingModel). Exclusion flips it; an all arrow makes the walked
+// relation neither, which the analysis records as mixedAll.
 type polarity int
 
 const (
@@ -237,8 +238,9 @@ func (p *polarities) arrow(typ string, a Arrow, pol polarity) {
 // write model: no relation the coalition can add or delete is mixed. When it
 // fails, the returned relations are the ones that break it, named in the result
 // so the bound is never silent. Under E1 every move the closure makes only
-// raises a permission, the reachable states have one greatest element, and the
-// closure computes it (section 5.2 of the definitions).
+// raises a permission, with loops read as the least fixpoint reads them, so the
+// reachable states have one greatest element, and the closure computes it
+// (section 5.2 of the definitions).
 func CheckE1(model *Model, wm *WriteModel) (bool, []MixedRelation) {
 	p := analyzePolarities(model, wm)
 	var mixed []MixedRelation

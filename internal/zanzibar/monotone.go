@@ -89,10 +89,11 @@ func (e *engine) mixedRulesAllowMonotone(mixed map[relRef]bool) bool {
 }
 
 // mixedMoveAvailable reports whether a mixed move is available at the greatest
-// monotone state. With every mixed rule gated monotone (mixedRulesAllowMonotone),
-// a mixed move not available there is available in no monotone-reachable state.
+// monotone state, read as saturation reached it. With every mixed rule gated
+// monotone (mixedRulesAllowMonotone), a mixed move not available there is
+// available in no monotone-reachable state.
 func (e *engine) mixedMoveAvailable(mixed map[relRef]bool, state *stateSet, objects []Object) (bool, error) {
-	checker := NewChecker(e.model, state.list(), e.caveats, e.opts.now())
+	checker := NewChecker(e.boundingModel(), state.list(), e.caveats, e.opts.now())
 	moves, err := e.available(checker, state, objects)
 	if err != nil {
 		return false, err

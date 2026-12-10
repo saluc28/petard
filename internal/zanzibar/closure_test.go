@@ -168,6 +168,38 @@ func TestClosure(t *testing.T) {
 	}
 }
 
+// Under E1 the closure saturates to a state that holds the owner write, the editor
+// write and the loop of groups. SpiceDB answers no to view there and yes in a state
+// short of the loop. The closure reads loops as the least fixpoint does, so it
+// still makes the editor write that view opens, and answers what the brute force
+// reaches in some state.
+func TestClosureReadsALoopAsTheLeastFixpoint(t *testing.T) {
+	d := object("document:d")
+	attacker := []Object{object("user:attacker")}
+	for _, tt := range loopWalks {
+		t.Run(tt.name, func(t *testing.T) {
+			model, wm, start := loopClosingCase(t, tt.walk)
+			reach, err := Closure(model, wm, nil, start, attacker, Options{Now: time.Unix(0, 0)})
+			if err != nil {
+				t.Fatalf("Closure: %v", err)
+			}
+			if !reach.Exact {
+				t.Fatal("the closure of an E1 case is not exact")
+			}
+			for _, name := range []string{"view", "edit"} {
+				level, err := reach.Holds(d, name)
+				if err != nil {
+					t.Fatalf("Holds %s: %v", name, err)
+				}
+				if level != Yes {
+					t.Errorf("coalition %s = %s, want yes", name, level)
+				}
+			}
+			assertSaturated(t, model, wm, nil, start, attacker, reach)
+		})
+	}
+}
+
 // A deny by exclusion is lifted by deleting the tuple that denies. Mallory is a
 // viewer but banned, so view does not hold; a delete rule on banned lets the
 // coalition remove its own ban, and view rises. banned occurs only negatively

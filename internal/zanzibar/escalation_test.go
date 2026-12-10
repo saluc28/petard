@@ -315,6 +315,106 @@ func TestEscalationsIntendedIsNotReported(t *testing.T) {
 	}
 }
 
+// loopClosingCase is a document seen by the members of a group and by its owner,
+// less who is banned, and edited by its editors. Anyone may make themselves its
+// owner or nest a group in a group, and whoever views it may make themselves an
+// editor. Every relation the coalition writes occurs only positively, so E1 holds.
+// Nesting the group in itself closes a loop the check of view meets in the base of
+// the exclusion, where SpiceDB waits for every result and fails at its depth limit.
+func loopClosingCase(t *testing.T, walk Walk) (*Model, *WriteModel, []Relationship) {
+	t.Helper()
+	group := &Type{
+		Name:      "group",
+		Relations: []*Relation{{Name: "member", Allowed: []Allowed{{Type: "user"}, {Type: "group", Relation: "member"}}}},
+	}
+	document := &Type{
+		Name: "document",
+		Relations: []*Relation{
+			{Name: "owner", Allowed: []Allowed{{Type: "user"}}},
+			{Name: "editor", Allowed: []Allowed{{Type: "user"}}},
+			{Name: "viewer", Allowed: []Allowed{{Type: "group", Relation: "member"}}},
+			{Name: "banned", Allowed: []Allowed{{Type: "user"}}},
+		},
+		Permissions: []*Permission{
+			{Name: "view", Expr: Exclusion{
+				Base:       Union{Children: []Expr{Computed{Name: "viewer"}, Computed{Name: "owner"}}},
+				Subtracted: []Expr{Computed{Name: "banned"}},
+			}},
+			{Name: "edit", Expr: Computed{Name: "editor"}},
+		},
+	}
+	model, err := NewModel([]*Type{{Name: "user"}, group, document}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model.Walk = walk
+	wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: []*WriteRule{
+		{Resource: "document", Relation: "owner", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Self: true}},
+		{Resource: "document", Relation: "editor", Operations: []Operation{Create}, Gate: Gate{Holds: "view"}, Subject: SubjectSpec{Self: true}},
+		{Resource: "group", Relation: "member", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Types: []string{"group#member"}}},
+	}}
+	start := []Relationship{
+		rel("document:d", "viewer", "group:g#member"),
+		rel("group:g", "member", "user:bob"),
+	}
+	return model, wm, start
+}
+
+// loopWalks are the two ways a product answers a check that meets a loop, with
+// what the owner of the document views once the group contains itself.
+var loopWalks = []struct {
+	name   string
+	walk   Walk
+	looped Level
+}{
+	{name: "SpiceDB fails on the loop", walk: Walk{}, looped: No},
+	{name: "OpenFGA answers the loop", walk: Walk{AnswersLoops: true}, looped: Yes},
+}
+
+// Making itself the owner raises the coalition's view of the document, and nesting
+// the group in itself takes that back where SpiceDB fails on the loop. Saturation
+// makes every write, the loop included, so the search keeps the targets a state
+// short of the loop raises: view rises on the owner write, and edit on the editor
+// write its view opens.
+func TestEscalationsKeepARaiseALoopTakesBack(t *testing.T) {
+	d := object("document:d")
+	attacker := object("user:attacker")
+	owned := rel("document:d", "owner", "user:attacker")
+	edited := rel("document:d", "editor", "user:attacker")
+	now := time.Unix(0, 0)
+	for _, tt := range loopWalks {
+		t.Run(tt.name, func(t *testing.T) {
+			model, wm, start := loopClosingCase(t, tt.walk)
+			if ok, mixed := CheckE1(model, wm); !ok {
+				t.Fatalf("E1 does not hold: %v", mixed)
+			}
+			looped := append(slices.Clone(start), owned, rel("group:g", "member", "group:g#member"))
+			result, err := NewChecker(model, looped, nil, now).Check(d, "view", Subject{Object: attacker}, nil)
+			if err != nil {
+				t.Fatalf("Check: %v", err)
+			}
+			if result.Level != tt.looped {
+				t.Fatalf("with the loop closed the owner's view is %s, want %s", result.Level, tt.looped)
+			}
+
+			escs, err := Escalations(model, wm, nil, start, []Object{attacker}, Options{Now: now})
+			if err != nil {
+				t.Fatalf("Escalations: %v", err)
+			}
+			if esc, ok := findEscalation(escs, d, "view", owned); !ok {
+				t.Errorf("no escalation on document:d#view by writing owner@attacker; got %+v", escs)
+			} else if len(esc.Writes) != 1 {
+				t.Errorf("view witness has %d writes, want 1: %+v", len(esc.Writes), esc.Writes)
+			}
+			if esc, ok := findEscalation(escs, d, "edit", edited); !ok {
+				t.Errorf("no escalation on document:d#edit by writing editor@attacker; got %+v", escs)
+			} else if len(esc.Writes) != 2 {
+				t.Errorf("edit witness has %d writes, want 2: %+v", len(esc.Writes), esc.Writes)
+			}
+		})
+	}
+}
+
 // decisiveWrite reads past a trailing creation to the rule write a raise rests
 // on, so a report and a gate check name the link rather than a setup write the
 // witness order left last. A witness of only creations falls back to the last.

@@ -69,6 +69,13 @@ type Walk struct {
 	// check, unless a way that grants ends the walk first, which it does only where it
 	// does not wait for every result (internal/graph/check.go:1116 at v1.57.1).
 	AnswersLoops bool
+
+	// leastFixpoint reads every loop as the least fixpoint does: the way round answers
+	// no and the loop is met nowhere, so no loop fails a check or empties an exclusion.
+	// Read that way, a check answers at least what either product answers in the same
+	// state. It is set only on the model the engine saturates with
+	// (engine.boundingModel).
+	leastFixpoint bool
 }
 
 // FixpointWalk is a relation or permission of a type, asked by objects of a type. A
@@ -80,6 +87,9 @@ type FixpointWalk struct {
 // meetsLoopAt says whether the product meets a loop that comes back to name on an
 // object of typ, with subject asking.
 func (w Walk) meetsLoopAt(typ, name string, subject Subject) bool {
+	if w.leastFixpoint {
+		return false
+	}
 	return subject.Relation != "" || !w.Fixpoint[FixpointWalk{Type: typ, Name: name, SubjectType: subject.Type}]
 }
 

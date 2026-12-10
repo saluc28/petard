@@ -124,7 +124,10 @@ type Reach struct {
 
 	// Exact is true when exactness conditions E1 and E2 both held, so the
 	// reachable states have one greatest element and Holds answers it without a
-	// bound or a caveat. The fields below say which condition fell short when it
+	// bound or a caveat. Loops are read there as the least fixpoint reads them
+	// (engine.boundingModel), so Holds answers at least what the product answers in
+	// any state the coalition can reach, and the same unless a check meets a loop
+	// the product fails on. The fields below say which condition fell short when it
 	// is false.
 	Exact bool
 
@@ -146,6 +149,10 @@ type Reach struct {
 
 	engine   *engine
 	explored []exploredState
+
+	// reading is the model Holds reads the explored states with: the one saturation
+	// uses under E1, and the product's own over the states of the bounded search.
+	reading *Model
 }
 
 // exploredState is one state the search reached, with the coalition it held
@@ -157,13 +164,14 @@ type exploredState struct {
 }
 
 // Holds is the most a coalition subject reaches for a permission or relation on
-// an object. Under E1 it reads the one greatest state; without E1 it is the
-// highest over every state the bounded search reached, so a raise a mix of
-// writes opens is still found, within the bound.
+// an object. Under E1 it reads the one greatest state as saturation reached it,
+// with loops read as the least fixpoint reads them. Without E1 it is the highest
+// over every state the bounded search reached, read as the product reads them, so
+// a raise a mix of writes opens is still found, within the bound.
 func (r *Reach) Holds(resource Object, name string) (Level, error) {
 	best := No
 	for _, es := range r.explored {
-		checker := NewChecker(r.engine.model, es.state.list(), r.engine.caveats, r.engine.opts.now())
+		checker := NewChecker(r.reading, es.state.list(), r.engine.caveats, r.engine.opts.now())
 		level, err := r.engine.coalitionLevel(checker, resource, name, es.objects)
 		if err != nil {
 			return No, err
@@ -184,7 +192,10 @@ func (r *Reach) Holds(resource Object, name string) (Level, error) {
 // positively and deletes one only where it occurs negatively. The reachable
 // states then have one greatest element, and the closure saturates to it,
 // adding and removing every such tuple while any change is still reachable. The
-// order of the writes does not change the result.
+// order of the writes does not change the result. Loops are read there as the
+// least fixpoint reads them (engine.boundingModel). SpiceDB fails a check on a
+// loop it meets where it waits for every result, so in SpiceDB a write that closes
+// such a loop can lower a permission.
 //
 // When E1 fails, a relation the coalition can write is mixed, so no single
 // state dominates. The closure then searches every sequence of up to Bound
@@ -219,6 +230,7 @@ func Closure(model *Model, wm *WriteModel, caveats CaveatEvaluator, start []Rela
 			CreatedMerged: merged,
 			engine:        e,
 			explored:      []exploredState{{state: state, objects: objects}},
+			reading:       e.boundingModel(),
 		}, nil
 	}
 
@@ -253,6 +265,7 @@ func Closure(model *Model, wm *WriteModel, caveats CaveatEvaluator, start []Rela
 		CreatedCopies: copies,
 		engine:        e,
 		explored:      explored,
+		reading:       e.model,
 	}, nil
 }
 
@@ -271,7 +284,8 @@ func splitE2(failures []E2Failure) (merged []string, negative bool) {
 }
 
 // saturate applies every available write each round until none changes the
-// state, which under E1 is the one greatest element the coalition can reach.
+// state, which under E1 is the one greatest element the coalition can reach, with
+// loops read as the least fixpoint reads them.
 func (e *engine) saturate() (*stateSet, []Object, error) {
 	return e.saturateExcluding(nil)
 }
@@ -291,13 +305,14 @@ func (e *engine) saturateMonotone(mixed map[relRef]bool) (*stateSet, []Object, e
 // exclude, each round until none changes the state, and returns the fixpoint. A
 // nil exclude applies every write, the full saturation E1 reaches; excluding the
 // mixed relations leaves the one-way moves alone, which stays confluent and
-// terminating.
+// terminating. Gates are read as the least fixpoint reads a loop, so a write whose
+// gate held before another write closed a loop is still made.
 func (e *engine) saturateExcluding(exclude map[relRef]bool) (*stateSet, []Object, error) {
 	state := e.start.clone()
 	objects := slices.Clone(e.coalition)
 
 	for {
-		checker := NewChecker(e.model, state.list(), e.caveats, e.opts.now())
+		checker := NewChecker(e.boundingModel(), state.list(), e.caveats, e.opts.now())
 		moves, err := e.available(checker, state, objects)
 		if err != nil {
 			return nil, nil, err
@@ -394,6 +409,27 @@ type engine struct {
 
 	// throughs are, by type, the relations an arrow walks, filled as types are asked.
 	throughs map[string]map[string]bool
+
+	// bounding is the model with loops read as the least fixpoint reads them, built
+	// the first time boundingModel is asked.
+	bounding *Model
+}
+
+// boundingModel is the model with loops read as the least fixpoint reads them. A
+// check over it answers at least what the product answers in the same state, and
+// under E1 its answers only rise as the coalition writes. The product's answers
+// can fall: SpiceDB fails a check on a loop it meets where it waits for every
+// result, so a write that closes such a loop can lower a permission that a state
+// short of that write held. Saturation, and every decision read off the state it
+// reaches, use this model, which keeps that state above every reachable one; the
+// search for witnesses reads each state as the product does.
+func (e *engine) boundingModel() *Model {
+	if e.bounding == nil {
+		m := *e.model
+		m.Walk = Walk{AnswersLoops: true, leastFixpoint: true}
+		e.bounding = &m
+	}
+	return e.bounding
 }
 
 // walked reports whether an arrow of a type walks a relation, so a tuple of it can
