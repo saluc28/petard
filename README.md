@@ -37,7 +37,7 @@ becomes a finding once a `relationship-writes` write model names who writes the 
 
 ## Quickstart
 
-With Go 1.27.4 or newer:
+With Go 1.27.5 or newer:
 
 ```
 go install github.com/saluc28/petard/cmd/petard@latest

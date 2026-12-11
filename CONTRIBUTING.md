@@ -38,8 +38,8 @@ the rest of the rules, and `taxonomy-registry/SCHEMA.md` has the fields.
 
 ## Getting set up
 
-Go 1.27.4 or newer, which go.mod declares for the net/http and crypto/x509
-toolchain fixes govulncheck reported.
+Go 1.27.5 or newer, which go.mod declares for the standard library fixes
+govulncheck reported.
 
 ```
 go build ./...

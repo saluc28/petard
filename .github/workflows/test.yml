@@ -19,7 +19,7 @@ jobs:
         # that decides whether the compatibility claim is true, and with
         # GOTOOLCHAIN=local a lower runner cannot even build. It tracks the go
         # directive and moves with it. stable is what most people will be on.
-        go: ["1.27.4", "stable"]
+        go: ["1.27.5", "stable"]
 
     steps:
       - uses: actions/checkout@v7
