@@ -2,6 +2,7 @@ package spicedb
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +34,10 @@ var zedBehind = map[string]string{
 	"expirationwithnonterminalsibling.yaml": "zed 1.2.1 bundles a SpiceDB predating the expiration and non-terminal-sibling fix, so it answers the expired grant as held; petard matches SpiceDB v1.57.1",
 }
 
+// raceAttempts is how many times a check SpiceDB answers in a race is asked before
+// the depth limit it keeps reaching counts as its answer.
+const raceAttempts = 5
+
 // The engine against SpiceDB itself. For every validation file, those of
 // testdata, the SpiceDB fixture the demo carries and the corpus, every check
 // the file's objects allow is answered by the engine and written as an
@@ -41,6 +46,16 @@ var zedBehind = map[string]string{
 // is asked with no context and with every context the file's own assertions
 // supply. A check that cut a loop without granting is left out: SpiceDB fails
 // it at its depth limit rather than answering.
+//
+// A check the engine answers yes past a loop it cut is asked on its own.
+// SpiceDB answers it in a race: a union where one result is enough runs its
+// ways concurrently and answers with the first grant or the first error that
+// comes back (internal/graph/check.go:1106-1118 and :1270-1288 at v1.57.1), so
+// the way that grants races the way round the loop. The grant nearly always
+// comes first, and on a busy machine the loop now and then reaches the depth
+// limit before it. Such a check holds when zed answers it true in one of
+// raceAttempts runs; an answer of false, or the depth limit in every run, is a
+// disagreement.
 func TestOracle(t *testing.T) {
 	zed := os.Getenv(zedEnv)
 	if zed == "" {
@@ -70,20 +85,64 @@ func TestOracle(t *testing.T) {
 			if reason := zedBehind[filepath.Base(path)]; reason != "" {
 				t.Skip("left out: " + reason)
 			}
-			generated, count, skipped := oracleFile(t, path)
-			out, err := exec.Command(zed, "validate", generated).CombinedOutput()
+			o := oracleFile(t, path)
+			out, err := exec.Command(zed, "validate", o.file).CombinedOutput()
 			if err != nil {
-				t.Fatalf("zed validate disagrees on %d checks of %s: %v\n%s", count, path, err, tail(out))
+				t.Fatalf("zed validate disagrees on %d checks of %s: %v\n%s", o.count, path, err, tail(out))
 			}
-			t.Logf("SpiceDB agrees on %d checks, %d left out for a loop", count, skipped)
+			for _, r := range o.racing {
+				if err := grantsInARace(zed, r); err != nil {
+					t.Errorf("%s: %v", path, err)
+				}
+			}
+			t.Logf("SpiceDB agrees on %d checks and on %d it answers in a race; %d left out for a loop", o.count, len(o.racing), o.skipped)
 		})
 	}
 }
 
-// oracleFile writes a validation file holding the schema and relationships of
-// path and the engine's answer to every check, and returns it with the number
-// of checks it asserts and the number it left out.
-func oracleFile(t *testing.T, path string) (string, int, int) {
+// oracle is what oracleFile writes for a validation file, in a directory
+// removed when the test ends.
+type oracle struct {
+	// file asserts the engine's answer to every check SpiceDB answers the
+	// same way each time, and count is how many checks that is.
+	file  string
+	count int
+
+	// racing are the checks the engine answers yes past a loop it cut, each
+	// with a file of its own, and skipped is how many checks are left out
+	// because they cut a loop without granting.
+	racing  []race
+	skipped int
+}
+
+// race is a check SpiceDB answers in a race, and the file that asserts it
+// true on its own.
+type race struct {
+	check, file string
+}
+
+// grantsInARace runs zed on the file of a check SpiceDB answers in a race, up
+// to raceAttempts times, and says why the check does not hold: zed answered it
+// false or failed it another way, or reached the depth limit in every run.
+func grantsInARace(zed string, r race) error {
+	var out []byte
+	for range raceAttempts {
+		var err error
+		out, err = exec.Command(zed, "validate", r.file).CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		if !strings.Contains(string(out), "max depth exceeded") {
+			return fmt.Errorf("the engine answers %s true and zed does not: %w\n%s", r.check, err, tail(out))
+		}
+	}
+	return fmt.Errorf("the engine answers %s true and zed reached the depth limit in each of %d runs\n%s", r.check, raceAttempts, tail(out))
+}
+
+// oracleFile writes the files TestOracle runs zed on for the validation file
+// at path: one asserting the engine's answer to every check SpiceDB answers
+// the same way each time, and one for each check it answers in a race.
+func oracleFile(t *testing.T, path string) oracle {
 	t.Helper()
 
 	raw, err := os.ReadFile(path)
@@ -107,7 +166,7 @@ func oracleFile(t *testing.T, path string) (string, int, int) {
 	checker := zanzibar.NewChecker(f.Schema.Model, f.Relationships, f.Schema, time.Now())
 
 	asserted := map[zanzibar.Level][]string{}
-	count, skipped := 0, 0
+	var o oracle
 	objects := zanzibartest.Objects(f.Schema.Model, f.Relationships)
 	subjects := zanzibartest.Subjects(f.Schema.Model, f.Relationships)
 	for _, context := range contextsOf(t, f) {
@@ -120,30 +179,20 @@ func oracleFile(t *testing.T, path string) (string, int, int) {
 					if err != nil {
 						t.Fatalf("Check(%s) error = %v", check, err)
 					}
-					if got.Cycle && got.Level != zanzibar.Yes {
-						skipped++
-						continue
+					switch {
+					case got.Cycle && got.Level != zanzibar.Yes:
+						o.skipped++
+					case got.Cycle:
+						o.racing = append(o.racing, race{check: check.String()})
+					default:
+						asserted[got.Level] = append(asserted[got.Level], check.String())
+						o.count++
 					}
-					asserted[got.Level] = append(asserted[got.Level], check.String())
-					count++
 				}
 			}
 		}
 	}
 
-	out := map[string]any{
-		"schema":        schemaText,
-		"relationships": v.Relationships.Value,
-		"assertions": map[string][]string{
-			"assertTrue":     asserted[zanzibar.Yes],
-			"assertFalse":    asserted[zanzibar.No],
-			"assertCaveated": asserted[zanzibar.Conditional],
-		},
-	}
-	encoded, err := yaml.Marshal(out)
-	if err != nil {
-		t.Fatal(err)
-	}
 	// A temp directory of our own, not t.TempDir(): its name carries the
 	// subtest's, and two fixtures with the same base name make the second
 	// "validation.yaml#01", whose "#" some versions of zed read as the start
@@ -153,11 +202,37 @@ func oracleFile(t *testing.T, path string) (string, int, int) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	generated := filepath.Join(dir, "oracle.yaml")
-	if err := os.WriteFile(generated, encoded, 0o600); err != nil {
+	o.file = filepath.Join(dir, "oracle.yaml")
+	writeValidation(t, o.file, schemaText, v.Relationships.Value, map[string][]string{
+		"assertTrue":     asserted[zanzibar.Yes],
+		"assertFalse":    asserted[zanzibar.No],
+		"assertCaveated": asserted[zanzibar.Conditional],
+	})
+	for i := range o.racing {
+		o.racing[i].file = filepath.Join(dir, fmt.Sprintf("race-%d.yaml", i))
+		writeValidation(t, o.racing[i].file, schemaText, v.Relationships.Value, map[string][]string{
+			"assertTrue": {o.racing[i].check},
+		})
+	}
+	return o
+}
+
+// writeValidation writes a validation file holding a schema, its
+// relationships and assertions to path.
+func writeValidation(t *testing.T, path, schema, relationships string, assertions map[string][]string) {
+	t.Helper()
+
+	encoded, err := yaml.Marshal(map[string]any{
+		"schema":        schema,
+		"relationships": relationships,
+		"assertions":    assertions,
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	return generated, count, skipped
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // contextsOf is no context, then every distinct context the file's

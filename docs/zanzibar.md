@@ -88,7 +88,11 @@ default (`pkg/cmd/server/server.go:107`), and the check then fails with an error
 SpiceDB does not wait for every result (`internal/graph/check.go:1116` at v1.57.1). It waits on the
 base and the subtracted side of an exclusion and on the operands of an intersection (`:1152`,
 `:1208`, `:1217`), so a loop met there fails the check even beside a way that grants, and the engine
-answers no, as it does for a loop met with no way that grants at all. A check sent on to another
+answers no, as it does for a loop met with no way that grants at all. Where SpiceDB does not wait,
+the ways run concurrently and the first grant or error to come back decides (`:1106-1118`,
+`:1270-1288`). The grant nearly always comes back first, and the engine answers yes, as SpiceDB then
+does. On a busy machine the loop now and then reaches the depth limit before it, and the check
+fails. A check sent on to another
 object starts over (`:224-227`), and `zed validate` answers the same for several objects sent at
 once. `internal/zanzibar/spicedb/testdata/loops.yaml` holds these answers, and the oracle below holds
 them to SpiceDB. Petard
@@ -126,7 +130,9 @@ usersets as subjects, with no context and with each context the assertions of th
 writes the answers into the file as assertions, and `zed validate`, from zed v1.2.1, says whether
 SpiceDB gives the same ones.
 
-On 78 files that is 26,796 checks, and SpiceDB agrees on all of them. Another 157 are left out,
+On 78 files that is 26,796 checks, and SpiceDB agrees on all of them. The engine answers 14 of them
+yes past a loop it cut, which SpiceDB answers in the race described above, so each of those is
+asked on its own and holds when SpiceDB answers it true in one of five runs. Another 157 are left out,
 where the engine answers that SpiceDB fails them at its depth limit on a loop rather than
 answering. One file is left out for another reason: the zed binary bundles a SpiceDB older than the
 one compiled in, which answers an expired relationship as still holding, so the engine is held to
