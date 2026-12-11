@@ -168,7 +168,8 @@
   have limits, and a run that reaches one says so.
 - A rule that only creates no longer lifts a conditional relationship to an unconditional one. The
   product refuses a create of a tuple that is already there, whatever its caveat, so that escalation
-  was false. A rule that also touches or deletes still reports it.
+  was false. A rule that also deletes still reports it, and on a SpiceDB schema one that touches.
+  OpenFGA has no touch, so on an OpenFGA model a `touch` is a `create`.
 - In BloodHound, an attacker that could raise several permissions on one object showed only one of
   them, since BloodHound keeps one edge of a kind between two nodes. The edge now lists them all.
 - In BloodHound, two ways a principal gets one document, two places a rule reads one attribute or
@@ -201,6 +202,12 @@
   `member`. `member` was taken to occur only positively, so deleting it was never tried, and the run
   called itself exact over a relation that both raises `membership` and lowers what the ban guards. It
   is now named as mixed, and the raise is reported within the search bound.
+- A ban on a SpiceDB schema that a rule could touch but not delete was taken for one no coalition
+  can lift. A touch writes the relationship in place of the one there, so where the subtracted
+  relation admits a caveat, a coalition writes the ban again with a context that makes the caveat
+  false, and the permission rises, or with a parameter left to the application, and it rises to
+  conditional. It is reported as `PTD-ZAN-002`, a deny lifted by a rewrite, with a proof that
+  `zed validate` passes.
 
 ## [0.6.0] - 2026-10-23
 

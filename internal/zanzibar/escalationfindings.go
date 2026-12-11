@@ -2,6 +2,7 @@ package zanzibar
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"slices"
 )
@@ -186,7 +187,7 @@ func classifiedWithin(s Sample, wm *WriteModel, work int) ([]attackerEscalation,
 // the decisive write, who the write model lets make it, and the permission it
 // raises, in Raise, and what else is true of it and the witness in the details.
 func escalationMatch(id string, c ClassifiedEscalation) Match {
-	kind := categoryPhrase(c.Category)
+	kind := categoryPhrase(c.Category, c.DecisiveWrite)
 	m := Match{
 		PatternID: id,
 		Verdict:   Finding,
@@ -217,11 +218,12 @@ func escalationMatch(id string, c ClassifiedEscalation) Match {
 }
 
 // witnessDetails are the evidence lines of a finding: the writes of the witness
-// in order, each the tuple the coalition adds, removes or the object it creates,
-// and who the write model lets make it. The summary names the decisive write
-// alone; these show the whole path it ends, the setup a multi-write escalation
-// needs, so -v answers "how" and the first screen does not carry it. They are
-// marked verbose, since a path is read after the claim, not before it.
+// in order, each the tuple the coalition adds, rewrites or removes, or the object
+// it creates, and who the write model lets make it. The summary names the
+// decisive write alone; these show the whole path it ends, the setup a
+// multi-write escalation needs, so -v answers "how" and the first screen does not
+// carry it. They are marked verbose, since a path is read after the claim, not
+// before it.
 func witnessDetails(writes []WriteStep) []Detail {
 	details := make([]Detail, 0, len(writes))
 	for i, w := range writes {
@@ -234,10 +236,10 @@ func witnessDetails(writes []WriteStep) []Detail {
 	return details
 }
 
-// stepText describes one write of a witness: the tuple it adds or removes, or
-// the object it creates, and who the write model lets make it. A tuple a
-// creation writes on its own new object rides on the creation's gate, named at
-// the create step above it, so it carries no gate of its own.
+// stepText describes one write of a witness: the tuple it adds, rewrites or
+// removes, or the object it creates, and who the write model lets make it. A
+// tuple a creation writes on its own new object rides on the creation's gate,
+// named at the create step above it, so it carries no gate of its own.
 func stepText(w WriteStep) string {
 	verb, what, gate, via := stepFields(w)
 	line := verb + " " + what
@@ -260,6 +262,11 @@ func stepFields(w WriteStep) (verb, what string, gate Gate, via string) {
 	switch {
 	case w.Delete:
 		verb, what = "delete", w.Relationship.String()
+		if w.Rule != nil {
+			gate, via = w.Rule.Gate, w.Rule.Via
+		}
+	case w.Rewrite:
+		verb, what = "rewrite", writtenForm(w.Relationship)
 		if w.Rule != nil {
 			gate, via = w.Rule.Gate, w.Rule.Via
 		}
@@ -333,16 +340,38 @@ func stepKey(w WriteStep) string {
 		return "create:" + w.Created.String()
 	case w.Delete:
 		return "del:" + w.Relationship.String() + "@by:" + w.Writer.String()
+	case w.Rewrite:
+		return "rewrite:" + w.Relationship.String() + "@by:" + w.Writer.String()
 	default:
 		return "add:" + w.Relationship.String() + "@by:" + w.Writer.String()
 	}
 }
 
+// writtenForm writes a tuple with the caveat it carries and the context written with
+// it, the form a rewrite puts in place of a tuple:
+// document:readme#banned@user:alice with flag_ok {"flag":false}.
+func writtenForm(r Relationship) string {
+	s := r.String()
+	if r.Caveat == nil {
+		return s
+	}
+	s += " with " + r.Caveat.Name
+	if len(r.Caveat.Context) > 0 {
+		// A context holds only values JSON has, so it always encodes.
+		encoded, _ := json.Marshal(r.Caveat.Context)
+		s += " " + string(encoded)
+	}
+	return s
+}
+
 // categoryPhrase names the kind of a decisive write in a few words, for the
 // heading a report prints the finding under.
-func categoryPhrase(c Category) string {
+func categoryPhrase(c Category, decisive WriteStep) string {
 	switch c {
 	case CategoryFailOpenOnAbsence:
+		if decisive.Rewrite {
+			return "a deny lifted by a rewrite"
+		}
 		return "a deny lifted by a delete"
 	case CategoryGlobalSwitch:
 		return "a grant to every subject at once"
@@ -360,13 +389,21 @@ func categoryPhrase(c Category) string {
 	return string(c)
 }
 
+// ruleVerb is what a write a rule allows does to its tuple, in a word.
+func ruleVerb(w WriteStep) string {
+	switch {
+	case w.Delete:
+		return "delete"
+	case w.Rewrite:
+		return "rewrite"
+	}
+	return "write"
+}
+
 // decisiveText describes the decisive write: who the write model lets make it,
 // what it writes or deletes, and where.
 func decisiveText(dw WriteStep) string {
-	verb := "write"
-	if dw.Delete {
-		verb = "delete"
-	}
+	verb := ruleVerb(dw)
 	who := "a coalition subject"
 	via := ""
 	if dw.Rule != nil {

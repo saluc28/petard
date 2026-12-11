@@ -195,10 +195,7 @@ func (r replay) gates(checker *Checker, step WriteStep, coalition []Object) ([]P
 	switch {
 	case step.Rule != nil:
 		rule := step.Rule
-		verb := "write"
-		if step.Delete {
-			verb = "delete"
-		}
+		verb := ruleVerb(step)
 		if rule.Gate.Holds != "" {
 			c, err := r.held(checker, step.Relationship.Resource, rule.Gate.Holds, coalition, step.Writer.Object)
 			if err != nil {

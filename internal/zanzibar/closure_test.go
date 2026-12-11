@@ -200,14 +200,11 @@ func TestClosureReadsALoopAsTheLeastFixpoint(t *testing.T) {
 	}
 }
 
-// A deny by exclusion is lifted by deleting the tuple that denies. Mallory is a
-// viewer but banned, so view does not hold; a delete rule on banned lets the
-// coalition remove its own ban, and view rises. banned occurs only negatively
-// and viewer only positively, so E1 holds and the closure is exact.
 // A subject held to a caveat cannot write the same tuple without it under a rule that
 // only creates: the product refuses a create of a tuple that is there already, whatever
-// the caveat on it. A touch overwrites it, and a delete makes room, so either of those
-// lifts the condition.
+// the caveat on it. A delete makes room, so it lifts the condition in either product. A
+// touch overwrites the tuple in SpiceDB and lifts it there; OpenFGA has no touch
+// (Model.NoTouch), so there a touch is a create.
 func TestAWriteOverATupleNeedsARuleThatReplaces(t *testing.T) {
 	document := &Type{
 		Name: "document",
@@ -227,19 +224,25 @@ func TestAWriteOverATupleNeedsARuleThatReplaces(t *testing.T) {
 	tests := []struct {
 		name       string
 		operations []Operation
+		noTouch    bool
 		raises     bool
 	}{
 		{name: "create alone", operations: []Operation{Create}, raises: false},
 		{name: "create and touch", operations: []Operation{Create, Touch}, raises: true},
 		{name: "touch alone", operations: []Operation{Touch}, raises: true},
 		{name: "create and delete", operations: []Operation{Create, Delete}, raises: true},
+		{name: "create and touch, with no touch", operations: []Operation{Create, Touch}, noTouch: true, raises: false},
+		{name: "touch alone, with no touch", operations: []Operation{Touch}, noTouch: true, raises: false},
+		{name: "create and delete, with no touch", operations: []Operation{Create, Delete}, noTouch: true, raises: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			m := *model
+			m.NoTouch = tt.noTouch
 			wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: []*WriteRule{
 				{Resource: "document", Relation: "viewer", Operations: tt.operations, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Self: true}},
 			}}
-			escalations, err := Escalations(model, wm, stubCaveats{}, []Relationship{held}, []Object{vic}, Options{Now: time.Unix(0, 0)})
+			escalations, err := Escalations(&m, wm, stubCaveats{}, []Relationship{held}, []Object{vic}, Options{Now: time.Unix(0, 0)})
 			if err != nil {
 				t.Fatalf("Escalations: %v", err)
 			}
@@ -278,6 +281,120 @@ func TestACreateIsHeldBackOnlyByTheSameTuple(t *testing.T) {
 	}
 }
 
+// A ban its holder may write again under a touch is lifted where the relation takes it
+// with a caveat: SpiceDB writes the touched tuple in place of the one there
+// (internal/datastore/memdb/readwrite.go:98-119 at v1.57.1), and a caveat whose
+// parameters the writer fills can be filled false, so the ban holds for no check and
+// view rises to yes. A parameter the application fills leaves the ban to the check, and
+// view rises to conditional, from a ban that holds for every check: one with no caveat,
+// one that has yet to expire, or one its own context makes true. A rule whose subject has
+// to hold a permission rewrites the ban of a subject that holds it, viewer, and not of
+// one that does not, view. A relation with no form that takes a caveat leaves the touch
+// nothing weaker to write; OpenFGA has no touch (Model.NoTouch); and a create cannot land
+// on the ban at all. banned occurs only negatively, so E1 holds, and the closure, held to
+// brute force, reaches the same.
+func TestATouchRewritesABanItCanWeaken(t *testing.T) {
+	now := time.Unix(0, 0)
+	later := now.Add(time.Hour)
+	withCaveat := []Allowed{{Type: "user"}, {Type: "user", Caveat: "flag_ok"}}
+	withExpiration := []Allowed{{Type: "user", Expiration: true}, {Type: "user", Caveat: "flag_ok"}}
+	withHeld := []Allowed{{Type: "user", Caveat: "held"}, {Type: "user", Caveat: "flag_ok"}}
+	expiring := func(r *Relationship) { r.Expires = &later }
+	heldTrue := func(r *Relationship) { r.Caveat = &CaveatUse{Name: "held", Context: map[string]any{"open": true}} }
+	tests := []struct {
+		name       string
+		banned     []Allowed
+		ban        func(*Relationship)
+		subject    SubjectSpec
+		filler     Filler
+		operations []Operation
+		noTouch    bool
+		after      Level
+	}{
+		{name: "the writer fills the caveat", banned: withCaveat, filler: FillerWriter, operations: []Operation{Touch}, after: Yes},
+		{name: "a subject that has to hold viewer", banned: withCaveat, subject: SubjectSpec{Holds: "viewer"}, filler: FillerWriter, operations: []Operation{Touch}, after: Yes},
+		{name: "a subject that has to hold view", banned: withCaveat, subject: SubjectSpec{Holds: "view"}, filler: FillerWriter, operations: []Operation{Touch}, after: No},
+		{name: "the application fills the caveat", banned: withCaveat, filler: FillerApplication, operations: []Operation{Touch}, after: Conditional},
+		{name: "an expiring ban, the application fills the caveat", banned: withExpiration, ban: expiring, filler: FillerApplication, operations: []Operation{Touch}, after: Conditional},
+		{name: "a ban its context makes true, the application fills the caveat", banned: withHeld, ban: heldTrue, filler: FillerApplication, operations: []Operation{Touch}, after: Conditional},
+		{name: "no form takes a caveat", banned: []Allowed{{Type: "user"}}, filler: FillerWriter, operations: []Operation{Touch}, after: No},
+		{name: "a product with no touch", banned: withCaveat, filler: FillerWriter, operations: []Operation{Touch}, noTouch: true, after: No},
+		{name: "a create", banned: withCaveat, filler: FillerWriter, operations: []Operation{Create}, after: No},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := &Type{
+				Name: "doc",
+				Relations: []*Relation{
+					{Name: "viewer", Allowed: []Allowed{{Type: "user"}}},
+					{Name: "banned", Allowed: tt.banned},
+				},
+				Permissions: []*Permission{{Name: "view", Expr: Exclusion{Base: Computed{Name: "viewer"}, Subtracted: []Expr{Computed{Name: "banned"}}}}},
+			}
+			model, err := NewModel([]*Type{{Name: "user"}, doc}, []*Caveat{
+				{Name: "flag_ok", Parameters: []Parameter{{Name: "open", Type: "bool"}}},
+				{Name: "held", Parameters: []Parameter{{Name: "open", Type: "bool"}}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			model.NoTouch = tt.noTouch
+			subject := tt.subject
+			if subject.empty() {
+				subject = SubjectSpec{Self: true}
+			}
+			wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: []*WriteRule{{
+				Resource: "doc", Relation: "banned", Operations: tt.operations,
+				Gate: Gate{Anyone: true}, Subject: subject,
+				Caveats: []CaveatWrite{
+					{Name: "flag_ok", Parameters: map[string]Filler{"open": tt.filler}},
+					{Name: "held", Parameters: map[string]Filler{"open": tt.filler}},
+				},
+			}}}
+			attacker := []Object{object("user:attacker")}
+			ban := rel("doc:d", "banned", "user:attacker")
+			if tt.ban != nil {
+				tt.ban(&ban)
+			}
+			start := []Relationship{rel("doc:d", "viewer", "user:attacker"), ban}
+
+			escalations, err := Escalations(model, wm, contextCaveats{}, start, attacker, Options{Now: now})
+			if err != nil {
+				t.Fatalf("Escalations: %v", err)
+			}
+			if tt.after == No {
+				if len(escalations) > 0 {
+					t.Errorf("view rises: %+v", escalations)
+				}
+				return
+			}
+			if len(escalations) != 1 || escalations[0].After != tt.after || len(escalations[0].Writes) != 1 || !escalations[0].Writes[0].Rewrite {
+				t.Fatalf("escalations = %+v, want view raised to %s by one rewrite", escalations, tt.after)
+			}
+
+			reach, err := Closure(model, wm, contextCaveats{}, start, attacker, Options{Now: now})
+			if err != nil {
+				t.Fatalf("Closure: %v", err)
+			}
+			if !reach.Exact {
+				t.Fatal("E1 holds for this schema, so the closure should be exact")
+			}
+			view, err := reach.Holds(object("doc:d"), "view")
+			if err != nil {
+				t.Fatalf("Holds view: %v", err)
+			}
+			if view != tt.after {
+				t.Errorf("coalition view = %s, want %s once the ban is rewritten", view, tt.after)
+			}
+			assertSaturated(t, model, wm, contextCaveats{}, start, attacker, reach)
+		})
+	}
+}
+
+// A deny by exclusion is lifted by deleting the tuple that denies. Mallory is a
+// viewer but banned, so view does not hold; a delete rule on banned lets the
+// coalition remove its own ban, and view rises. banned occurs only negatively
+// and viewer only positively, so E1 holds and the closure is exact.
 func TestClosureDeletesLiftADeny(t *testing.T) {
 	document := &Type{
 		Name: "document",

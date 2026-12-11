@@ -13,6 +13,12 @@ type WriteStep struct {
 	Relationship Relationship
 	Delete       bool
 
+	// Rewrite is true when the step writes Relationship in place of the tuple of the
+	// same resource, relation and subject, a weaker form of it, as a touch does: a ban
+	// written again with a caveat that does not hold, or holds only when the check
+	// brings what makes it true.
+	Rewrite bool
+
 	// Rule is the write rule that allowed the step, nil when the step is a
 	// creation or one of the tuples a creation writes.
 	Rule *WriteRule
@@ -395,6 +401,7 @@ func steps(path []move) []WriteStep {
 		out = append(out, WriteStep{
 			Relationship: mv.rel,
 			Delete:       mv.del,
+			Rewrite:      mv.rewrites != nil,
 			Rule:         mv.rule,
 			Creation:     mv.creates,
 			Writer:       mv.writer,
@@ -416,6 +423,8 @@ func decisiveSig(mv move) string {
 		return "create:" + mv.created.String()
 	case mv.del:
 		return "del:" + tupleKey(mv.rel) + "@by:" + mv.writer.String()
+	case mv.rewrites != nil:
+		return "rewrite:" + tupleKey(*mv.rewrites) + "@by:" + mv.writer.String()
 	default:
 		return "add:" + tupleKey(mv.rel) + "@by:" + mv.writer.String()
 	}

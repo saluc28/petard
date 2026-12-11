@@ -156,7 +156,9 @@ Relations with no write rule
 `owner` is the safe gate for `document#owner`, where on the SpiceDB fixture it is `edit`: a holder of
 `edit` who makes itself owner raises `owner`, which a check of OpenFGA can ask. The gates, and
 `-questions <file>`, work as they do for a schema, and [spicedb.md](spicedb.md#the-write-model-it-proposes)
-has the details. For an OpenFGA model the skeleton proposes `create`.
+has the details. For an OpenFGA model the skeleton proposes `create`. OpenFGA has no touch: a write
+of a tuple the store holds fails (`pkg/storage/memory/memory.go:465-477` at v1.23.0), so a `touch` in
+a write rule is read as a `create`.
 
 A tuple of OpenFGA carries no expiration (`openfga/v1/openfga.proto:161-199` in openfga/api at
 c0650ce2169b), so the `expiration` field of a write rule has nothing to apply to.

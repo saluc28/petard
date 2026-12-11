@@ -26,6 +26,16 @@ type Model struct {
 	// Terms are the words the product has for what a report names.
 	Terms Terms
 
+	// NoTouch is true when the product has no write that puts a tuple in place of
+	// one of the same resource, relation and subject. OpenFGA has none: it refuses a
+	// write of a tuple it holds, and with on_duplicate ignore passes one only when its
+	// condition and context are the same (pkg/storage/memory/memory.go:465-477 at
+	// v1.23.0), so there a touch is a create and only a delete makes room. The zero
+	// value is SpiceDB's, whose touch writes the tuple in place of the one there,
+	// whatever each carries (internal/datastore/memdb/schema.go:185-201 and
+	// readwrite.go:98-119 at v1.57.1).
+	NoTouch bool
+
 	types   map[string]*Type
 	caveats map[string]*Caveat
 }

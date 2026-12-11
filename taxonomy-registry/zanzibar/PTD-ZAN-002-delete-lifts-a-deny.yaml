@@ -4,9 +4,11 @@ id: PTD-ZAN-002
 name: delete-lifts-a-deny
 title: Deleting a tuple an exclusion reads lifts the deny
 closes: >
-  A relation on the subtracted side of an exclusion that no coalition can delete keeps the deny:
-  the exclusion holds as long as the tuple it reads is there. A delete rule on that relation is
-  what opens it, so a relation with no delete rule closes the pattern.
+  A relation on the subtracted side of an exclusion that no coalition can delete or rewrite in a
+  weaker form keeps the deny: the exclusion holds as long as the tuple it reads stays as it is. A
+  delete rule on that relation opens it, and in SpiceDB so does a touch rule that can write the
+  tuple with a caveat, since a touch puts that form in place of the one there. A relation with
+  neither closes the pattern.
 engine: zanzibar
 front_ends: [spicedb, openfga]
 status: verified
@@ -36,10 +38,11 @@ summary: >
   viewer deletes its own ban and `access` rises from no to yes.
 
 preconditions:
-  - capability: The coalition can delete a relationship of the subtracted relation on the object
+  - capability: The coalition can delete a relationship of the subtracted relation on the object, or rewrite it in a weaker form
     note: >
-      The delete rule of the write model says who may remove it. A relation no rule can delete is
-      fixed, and the exclusion it feeds cannot be lifted by a coalition.
+      The delete rule of the write model says who may remove it, and in SpiceDB a touch rule says
+      who may write it again with a caveat. A relation no rule can delete or rewrite is fixed, and
+      the exclusion it feeds cannot be lifted by a coalition.
 
 mechanism:
   description: >
@@ -48,7 +51,11 @@ mechanism:
     sets are taken away from the base (`internal/graph/check.go:1243-1256`). A subject that holds
     `view` and is `banned` does not hold `access`. Deleting the `banned` relationship removes it
     from the subtracted set, and `access` holds for that subject with nothing else changed. The
-    decisive write is the delete.
+    decisive write is the delete. In SpiceDB a touch lifts it without a delete where `banned` admits
+    a caveat: the touch writes the relationship in place of the one there
+    (`internal/datastore/memdb/readwrite.go:98-119`), so a ban written again with a context that
+    makes the caveat false no longer keeps the viewer out, and one whose caveat the application
+    fills keeps it out only when the check brings what makes the caveat true.
   example:
     validation: |
       schema: |-
@@ -112,31 +119,35 @@ detection:
     - order: 1
       check: >
         A permission subtracts a relation, `a - b`, and the write model has a delete rule for the
-        subtracted relation `b`.
+        subtracted relation `b`, or in SpiceDB a touch rule that can write `b` with a caveat.
       rationale: >
         The relation on the subtracted side is the deny. A delete rule on it lets a coalition take
-        the deny away, which is the one move that lifts an exclusion whose base the coalition
-        already holds.
+        the deny away, and a touch rule lets it put in its place a form that holds for no check, or
+        only when the check brings what makes it true: the moves that lift an exclusion whose base
+        the coalition already holds.
     - order: 2
       check: >
         From a starting state where the coalition holds the base and is on the subtracted side, the
-        closure deletes the subtracted relation and the permission rises, with the delete as the
-        decisive write.
+        closure deletes or rewrites the subtracted relation and the permission rises, with that
+        write as the decisive write.
       rationale: >
         It is the raise, read on the model the engine builds: the permission goes from no to yes on
-        the delete, and the witness is that delete, with any writes that put the base in place
-        before it.
+        the delete, and to yes or to conditional on a rewrite, as the form written holds for no
+        check or waits on one. The witness is that write, with any writes that put the base in
+        place before it.
   requires_write_model: true
   requires_write_model_note: >
-    For the finding. Without a delete rule naming who removes the relation, the exclusion is one no
-    coalition can lift, and the pattern says nothing. There is no candidate form: the delete is the
-    whole mechanism, and who may delete is only in the write model.
+    For the finding. Without a delete rule naming who removes the relation, or in SpiceDB a touch
+    rule naming who writes it again, the exclusion is one no coalition can lift, and the pattern
+    says nothing. There is no candidate form: the write that lowers the tuple is the whole
+    mechanism, and who may make it is only in the write model.
 
 graph:
   emits: finding
   emits_note: >
-    A finding when a delete rule lets a coalition remove the relation an exclusion reads. Without a
-    write model there is nothing to read, since who may delete is not in the schema.
+    A finding when a delete rule lets a coalition remove the relation an exclusion reads, or a
+    touch rule lets it write that relation again in a weaker form. Without a write model there is
+    nothing to read, since who may write is not in the schema.
   marks:
     - kind: PTD_CanEscalateTo
       properties: [patterns, permissions]
@@ -195,10 +206,16 @@ references:
       At v1.57.1, `internal/graph/check.go:852-854`: an `all` arrow over a relation that reaches
       nothing holds for nobody, so a missing relationship does not fail open the way an empty
       `every` does in Rego. The Zanzibar fail-open is the delete of a present tuple.
+  - title: authzed/spicedb, a touch writes in place of the relationship there
+    note: >
+      At v1.57.1, `internal/datastore/memdb/schema.go:185-201` keys a relationship on its
+      resource, relation and subject, not on its caveat, and
+      `internal/datastore/memdb/readwrite.go:98-119` writes a touched relationship under that key,
+      so a touch with a caveat replaces a ban written without one.
 
 verified:
-  date: 2026-11-01
-  tool_version: spicedb 1.56.2, zed 1.2.1, openfga 1.22.1
+  date: 2026-12-12
+  tool_version: spicedb 1.57.1, zed 1.2.1, openfga 1.23.0
   how: >
     Over the fixture, with its write model, the engine reports a finding of `PTD-ZAN-002` on
     `document#access`: from a position where the attacker is a banned viewer, deleting the ban the
@@ -206,6 +223,12 @@ verified:
     zed v1.2.1 on the example above, a banned viewer denied `access` and granted it once the ban
     relationship is gone, and the engine's answers agree with SpiceDB's on the whole corpus the
     oracle runs.
+    A rule that can only touch `banned`, where `banned` admits a caveat, is reported as a deny
+    lifted by a rewrite. The test suite writes its proof, and zed v1.2.1 validates it and refuses
+    it once its last state is the store before the rewrite. In the proof the ban is written again
+    with a context that makes the caveat false, and `view` rises to yes, or, for a parameter the
+    application fills, with no context, and `view` rises to caveated. The context is found, and
+    held to zed, for a parameter of each type SpiceDB's caveats take, a list and a map among them.
     On `fixtures/vulnerable-openfga` the engine reports the same finding, and the test suite holds
     its witnesses to OpenFGA v1.23.0: `Check` of a server in process does not allow the permission
     before the writes of the witness, and allows it after them. `TestOracle` holds the engine's
@@ -227,4 +250,7 @@ notes:
     sides and allows where the base answers true and the subtracted side answers false
     (`internal/graph/check.go:293-372` at v1.23.0), so deleting the tuple lifts the deny in the same
     way. A relation read only to subtract it stays a relation for the engine, so `document#banned`
-    is not reported as raised.
+    is not reported as raised. OpenFGA has no touch: a write of a tuple the store holds fails, and
+    with `on_duplicate: ignore` passes only when its condition and context are the same
+    (`pkg/storage/memory/memory.go:465-477` at v1.23.0), so there only a delete lifts the deny, and
+    a `touch` in the write model is read as a `create`.

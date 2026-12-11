@@ -28,8 +28,9 @@ const (
 	// Create writes a tuple that is not there.
 	Create Operation = "create"
 
-	// Touch writes a tuple whether or not it is there, the write that also sets
-	// a new caveat context on one already written.
+	// Touch writes a tuple whether or not it is there, in place of one already
+	// written, whatever caveat and context that one carried. Where the product has
+	// no such write (Model.NoTouch), as in OpenFGA, the engine reads it as a Create.
 	Touch Operation = "touch"
 
 	// Delete removes a tuple.

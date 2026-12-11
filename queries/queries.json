@@ -551,7 +551,7 @@
       "Zanzibar"
     ],
     "category": "Fail-open on absence",
-    "description": "The permissions a coalition raises by deleting a relation an exclusion reads, so the deny the exclusion carried no longer holds and the permission falls through.",
+    "description": "The permissions a coalition raises by deleting a relation an exclusion reads, or in SpiceDB by rewriting it in a weaker form with a touch, so the deny the exclusion carried no longer holds and the permission falls through.",
     "query": "MATCH p = (:PTD_Principal)-[e:PTD_CanEscalateTo]->(:PTD_Resource)\nWHERE 'PTD-ZAN-002' IN e.patterns\nRETURN p",
     "revision": 1,
     "resources": [

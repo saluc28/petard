@@ -381,6 +381,11 @@ func applyMove(state *stateSet, objects *[]Object, mv move) bool {
 	switch {
 	case mv.del:
 		changed = state.remove(mv.rel)
+	case mv.rewrites != nil:
+		changed = state.remove(*mv.rewrites)
+		if !mv.never && state.add(mv.rel) {
+			changed = true
+		}
 	case mv.writesTuple():
 		changed = state.add(mv.rel)
 	}
@@ -481,6 +486,14 @@ type move struct {
 	// del is true when the move removes rel rather than adding it, the move
 	// that lifts a deny by deleting a tuple that occurs negatively.
 	del bool
+
+	// rewrites is the tuple the move writes rel in place of, set on a move that lowers
+	// a tuple read negatively by writing a weaker form of it there, as a touch does
+	// (engine.rewrites). never is true when that form holds for no check, so the state
+	// keeps no tuple for it, which a check reads as the product reads the form, but for
+	// an all arrow, whose relations are not rewritten (engine.available).
+	rewrites *Relationship
+	never    bool
 }
 
 // writesTuple reports whether a move adds a tuple. A pure creation move brings
@@ -491,10 +504,10 @@ func (m move) writesTuple() bool { return m.rel.Relation != "" && !m.del }
 // it controls. It is the shared primitive: the closure applies all of them each
 // round, the oracle applies them one at a time.
 //
-// A relation is added only where it occurs positively and deleted only where it
-// occurs negatively, the two directions that raise a permission; the other
-// direction only lowers one, so it is never a move. A relation that occurs in
-// both, which E1 rules out of an exact run, offers both.
+// A relation is added only where it occurs positively, and deleted or rewritten in
+// a weaker form only where it occurs negatively, the two directions that raise a
+// permission; the other direction only lowers one, so it is never a move. A
+// relation that occurs in both, which E1 rules out of an exact run, offers both.
 func (e *engine) available(checker *Checker, state *stateSet, objects []Object) ([]move, error) {
 	var moves []move
 	domain := e.domain(state, objects)
@@ -512,7 +525,12 @@ func (e *engine) available(checker *Checker, state *stateSet, objects []Object) 
 		occ := e.pol.at(relKey{Type: rule.Resource, Relation: rule.Relation})
 		canAdd := writes(rule.Operations) && occ.pos
 		canDelete := deletes(rule.Operations) && (occ.neg || occ.mixedAll)
-		if !canAdd && !canDelete {
+		// A rewrite leaves the tuple where it was in a weaker form, and an all arrow walks it
+		// still, with its caveat (internal/graph/check.go:914-938 at SpiceDB v1.57.1), where
+		// the search keeps no tuple for a form that never holds. So a relation an all arrow
+		// walks is not rewritten: the search would read the arrow over fewer tuples.
+		canRewrite := e.touches(rule.Operations) && occ.neg && !occ.mixedAll
+		if !canAdd && !canDelete && !canRewrite {
 			continue
 		}
 		for _, resource := range domain[rule.Resource] {
@@ -543,7 +561,7 @@ func (e *engine) available(checker *Checker, state *stateSet, objects []Object) 
 							continue
 						}
 						rel := Relationship{Resource: resource, Relation: rule.Relation, Subject: named.subject, Caveat: named.caveat}
-						if state.has(rel) || (written[tupleIdentity(rel)] && !replaces(rule.Operations)) {
+						if state.has(rel) || (written[tupleIdentity(rel)] && !e.replaces(rule.Operations)) {
 							continue
 						}
 						moves = append(moves, move{rel: rel, rule: rule, writer: Subject{Object: writer}})
@@ -571,6 +589,13 @@ func (e *engine) available(checker *Checker, state *stateSet, objects []Object) 
 					}
 				}
 			}
+			if canRewrite {
+				rewrites, err := e.rewrites(checker, rule, relation, resource, tuples, objects)
+				if err != nil {
+					return nil, err
+				}
+				moves = append(moves, rewrites...)
+			}
 		}
 	}
 
@@ -581,16 +606,21 @@ func (e *engine) available(checker *Checker, state *stateSet, objects []Object) 
 	return append(moves, creationMoves...), nil
 }
 
-// mayDelete says whether a rule lets the coalition delete a tuple. The rule has to
-// allow the tuple's subject, and deleting the tuple has to be able to matter to the
-// coalition: a tuple that names it or a wildcard, a userset, which may hold it, or an
-// object across a relation an arrow walks, whose permissions the tuple carries. A tuple
-// that names any other object denies that object alone, so deleting it raises nothing
-// for the coalition.
+// lowerMatters says whether lowering a tuple, by deleting it or writing a weaker form in its
+// place, can matter to the coalition: a tuple that names it or a wildcard, a userset,
+// which may hold it, or an object across a relation an arrow walks, whose permissions
+// the tuple carries. A tuple that names any other object denies that object alone, so
+// lowering it raises nothing for the coalition.
+func (e *engine) lowerMatters(rel Relationship, objects []Object) bool {
+	s := rel.Subject
+	return s.ID == WildcardID || containsObject(objects, s.Object) || s.Relation != "" || e.walked(rel.Resource.Type, rel.Relation)
+}
+
+// mayDelete says whether a rule lets the coalition delete a tuple: the rule has to allow
+// the tuple's subject, and deleting it has to be able to matter (engine.lowerMatters).
 func (e *engine) mayDelete(checker *Checker, spec SubjectSpec, rel Relationship, objects []Object) (bool, error) {
 	s := rel.Subject
-	matters := s.ID == WildcardID || containsObject(objects, s.Object) || s.Relation != "" || e.walked(rel.Resource.Type, rel.Relation)
-	if !matters {
+	if !e.lowerMatters(rel, objects) {
 		return false, nil
 	}
 	switch {
@@ -993,11 +1023,150 @@ func writes(ops []Operation) bool {
 // replaces says whether a rule can put a tuple where one of the same resource,
 // relation and subject is there already, a caveat on it or not. A create cannot: the
 // product refuses it whatever the caveat (internal/datastore/memdb/readwrite.go:66-93
-// at SpiceDB v1.57.1, pkg/storage/memory/memory.go:465-474 at OpenFGA v1.23.0), so it
-// cannot lift a conditional tuple to an unconditional one. A touch overwrites, and a
-// delete makes room.
-func replaces(ops []Operation) bool {
-	return slices.Contains(ops, Touch) || slices.Contains(ops, Delete)
+// at SpiceDB v1.57.1, pkg/storage/memory/memory.go:465-477 at OpenFGA v1.23.0), so it
+// cannot lift a conditional tuple to an unconditional one. A delete makes room, and a
+// touch writes over the tuple where the product has one (engine.touches).
+func (e *engine) replaces(ops []Operation) bool {
+	return slices.Contains(ops, Delete) || e.touches(ops)
+}
+
+// touches says whether a rule writes with a touch that puts its tuple in place of the
+// one there, which a product with no such write (Model.NoTouch) takes as a create.
+func (e *engine) touches(ops []Operation) bool {
+	return slices.Contains(ops, Touch) && !e.model.NoTouch
+}
+
+// rewrites are the moves that lower a tuple read negatively by writing a weaker form of
+// it in its place, which a touch does where the product has one (engine.touches). A ban
+// written again with a caveat whose parameters its writer fills, and a context that
+// makes the caveat false, denies nothing; one written with a caveat a parameter of which
+// the application fills denies only when the check brings what makes it true. A form
+// with an expiration is left out: whether the product takes an expiration already past
+// is not settled here.
+func (e *engine) rewrites(checker *Checker, rule *WriteRule, relation *Relation, resource Object, tuples []Relationship, objects []Object) ([]move, error) {
+	var moves []move
+	for _, rel := range tuples {
+		if rel.Resource != resource || rel.Relation != rule.Relation || !e.lowerMatters(rel, objects) {
+			continue
+		}
+		gated, err := e.subjectGateHolds(checker, rule.Gate, rel.Subject, objects)
+		if err != nil {
+			return nil, err
+		}
+		if !gated {
+			continue
+		}
+		mv, ok, err := e.weakerForm(checker, rule, relation, rel, objects)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			moves = append(moves, mv)
+		}
+	}
+	return moves, nil
+}
+
+// weakerForm is the move that writes, in place of a tuple, the weakest form of it a rule
+// lets a coalition writer write, when that form is weaker than the tuple. A form whose
+// caveat the writer fills, with a context that makes it false, holds for no check, the
+// weakest of all, and is of use only against a tuple that holds for some. A form whose
+// caveat the application fills holds only when the check makes it true, which is weaker
+// than a tuple that holds for every check (engine.heldAlone).
+func (e *engine) weakerForm(checker *Checker, rule *WriteRule, relation *Relation, rel Relationship, objects []Object) (move, bool, error) {
+	held := e.heldAlone(rel)
+	if held == No {
+		return move{}, false, nil
+	}
+	var conditional *move
+	for _, a := range relation.Allowed {
+		if a.Caveat == "" || a.Expiration || !admits(a, rel.Subject) {
+			continue
+		}
+		writer, ok, err := e.mayWrite(checker, rule, a, rel, objects)
+		if err != nil {
+			return move{}, false, err
+		}
+		if !ok {
+			continue
+		}
+		written := Relationship{Resource: rel.Resource, Relation: rel.Relation, Subject: rel.Subject}
+		if e.writtenCaveat(rule, a) == nil {
+			// The writer fills every parameter, so it can fill them false.
+			context, found := e.contextGiving(a.Caveat, No)
+			if !found {
+				continue
+			}
+			written.Caveat = &CaveatUse{Name: a.Caveat, Context: context}
+			return move{rel: written, rule: rule, writer: Subject{Object: writer}, rewrites: &rel, never: true}, true, nil
+		}
+		if conditional == nil && held == Yes {
+			written.Caveat = &CaveatUse{Name: a.Caveat}
+			// The search keys a tuple by its caveat and not by the context written with it,
+			// so a form with the caveat the tuple carries already cannot stand apart from it.
+			if tupleKey(written) != tupleKey(rel) {
+				conditional = &move{rel: written, rule: rule, writer: Subject{Object: writer}, rewrites: &rel}
+			}
+		}
+	}
+	if conditional != nil {
+		return *conditional, true, nil
+	}
+	return move{}, false, nil
+}
+
+// mayWrite is a coalition writer a rule lets write the subject of a tuple in an allowed
+// form, the way engine.subjects lets a write through, and false when there is none.
+func (e *engine) mayWrite(checker *Checker, rule *WriteRule, a Allowed, rel Relationship, objects []Object) (Object, bool, error) {
+	s := rel.Subject
+	if a.Wildcard {
+		if !rule.Wildcard || len(objects) == 0 {
+			return Object{}, false, nil
+		}
+		return objects[0], true, nil
+	}
+	for _, writer := range objects {
+		if !subjectAllowed(rule.Subject, a, writer) || (rule.Subject.Self && s != Subject{Object: writer}) {
+			continue
+		}
+		if rule.Subject.Holds != "" {
+			// Whether the subject holds the permission does not depend on the writer.
+			held, err := subjectHolds(checker, rel.Resource, rule.Subject.Holds, s)
+			if err != nil || !held {
+				return Object{}, false, err
+			}
+		}
+		return writer, true, nil
+	}
+	return Object{}, false, nil
+}
+
+// heldAlone is the level a tuple holds at before a check brings anything: no once it has
+// expired or its own context makes its caveat false, yes with no caveat or with one its
+// own context makes true, since the context written on a relationship wins over the
+// check's (internal/caveats/run.go:223-230 at SpiceDB v1.57.1), and conditional
+// otherwise. A caveat that cannot be evaluated is conditional, known neither way.
+func (e *engine) heldAlone(r Relationship) Level {
+	if r.Expires != nil && !r.Expires.After(e.opts.now()) {
+		return No
+	}
+	if r.Caveat == nil {
+		return Yes
+	}
+	if e.caveats == nil {
+		return Conditional
+	}
+	level, err := e.caveats.Evaluate(r.Caveat.Name, r.Caveat.Context)
+	if err != nil {
+		return Conditional
+	}
+	return level
+}
+
+// admits says whether an allowed form is the form of a subject: its type, the relation
+// of a userset, and whether it is a wildcard.
+func admits(a Allowed, s Subject) bool {
+	return a.Type == s.Type && a.Relation == s.Relation && a.Wildcard == (s.ID == WildcardID)
 }
 
 func containsObject(objects []Object, o Object) bool { return slices.Contains(objects, o) }

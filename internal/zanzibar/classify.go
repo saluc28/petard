@@ -165,9 +165,9 @@ func (e *engine) classifyStep(esc Escalation, step WriteStep, i int) (Category, 
 	created := createdObjects(esc.moves)
 
 	switch {
-	// A delete under E1 removes a tuple that occurs only negatively, so it lifts
-	// a deny by exclusion.
-	case step.Delete:
+	// A delete under E1 removes a tuple that occurs only negatively, and a rewrite
+	// puts a weaker form in its place, so either lifts a deny by exclusion.
+	case step.Delete || step.Rewrite:
 		return CategoryFailOpenOnAbsence, true, nil
 
 	case subject.ID == WildcardID:

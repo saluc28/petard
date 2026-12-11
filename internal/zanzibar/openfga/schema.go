@@ -210,6 +210,7 @@ func lower(file string, model *openfgav1.AuthorizationModel, at map[string]zanzi
 	}
 	m.Walk = walkOf(types, model)
 	m.Terms = zanzibar.Terms{Caveat: "condition", Relationship: "tuple"}
+	m.NoTouch = true
 	return &Schema{Model: m, types: types, model: model}, nil
 }
 

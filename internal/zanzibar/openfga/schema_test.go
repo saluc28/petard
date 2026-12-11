@@ -188,6 +188,20 @@ type document
 	}
 }
 
+// OpenFGA has no write that puts a tuple in place of one it holds, so a model it compiles
+// says so, and a touch in its write model is a create.
+func TestCompileSaysOpenFGAHasNoTouch(t *testing.T) {
+	m := compile(t, `model
+  schema 1.1
+type user
+type document
+  relations
+    define viewer: [user]`).Model
+	if !m.NoTouch {
+		t.Error("NoTouch = false, and OpenFGA refuses a write of a tuple it holds")
+	}
+}
+
 func TestCompileLowersTypeRestrictions(t *testing.T) {
 	s := compile(t, `model
   schema 1.1

@@ -2,6 +2,7 @@ package spicedb
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -147,6 +148,223 @@ func TestOracleProofs(t *testing.T) {
 		if out, err := exec.Command(zed, append([]string{"validate"}, writeProof(t, schema, dir, name+"-undone", &undone)...)...).CombinedOutput(); err == nil {
 			t.Errorf("%s: zed validate passes without the writes\n%s", fp.heading, tail(out))
 		}
+	}
+}
+
+// A ban its holder may touch again, where the relation takes it with a caveat, is a deny
+// lifted by a rewrite: SpiceDB writes the touched relationship in place of the one there
+// (internal/datastore/memdb/readwrite.go:98-119 at v1.57.1). A caveat the writer fills
+// is written with a context that makes it false, and view rises to yes; one whose
+// parameter the application fills is written with no context, and view rises to
+// caveated. The finding has a proof, a file for each state, the last holding the ban as
+// the touch writes it, and when zed is named, zed validate passes on it and fails once
+// its last state holds the store before the rewrite.
+func TestATouchThatRewritesABanHasAProof(t *testing.T) {
+	schema, err := Compile("touch.zed", nil, 1, `caveat flag_ok(flag bool) {
+	flag
+}
+
+definition user {}
+
+definition document {
+	relation viewer: user
+	relation banned: user | user with flag_ok
+	permission view = viewer - banned
+}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relationships, err := ParseRelationships("touch.yaml", 1, "document:readme#viewer@user:mallory\ndocument:readme#banned@user:mallory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name    string
+		filler  zanzibar.Filler
+		after   zanzibar.Level
+		written string
+	}{
+		{name: "the writer fills the caveat", filler: zanzibar.FillerWriter, after: zanzibar.Yes, written: `document:readme#banned@user:mallory[flag_ok:{"flag":false}]`},
+		{name: "the application fills the caveat", filler: zanzibar.FillerApplication, after: zanzibar.Conditional, written: `document:readme#banned@user:mallory[flag_ok]`},
+	}
+	zed := os.Getenv(zedEnv)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wm := &zanzibar.WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: []*zanzibar.WriteRule{{
+				Resource: "document", Relation: "banned", Operations: []zanzibar.Operation{zanzibar.Touch},
+				Gate: zanzibar.Gate{Anyone: true}, Subject: zanzibar.SubjectSpec{Self: true},
+				Caveats: []zanzibar.CaveatWrite{{Name: "flag_ok", Parameters: map[string]zanzibar.Filler{"flag": tt.filler}}},
+			}}}
+			sample := zanzibar.Sample{Model: schema.Model, Relationships: relationships, Caveats: schema, Now: time.Now()}
+
+			var proof *zanzibar.Proof
+			for _, m := range zanzibar.Run(sample, wm) {
+				if m.Raise == nil || m.PatternID != "PTD-ZAN-002" || m.Raise.Kind != "a deny lifted by a rewrite" {
+					continue
+				}
+				if m.Raise.After != tt.after {
+					t.Errorf("%s rises to %s, want %s", m.Subject, m.Raise.After, tt.after)
+				}
+				if m.Raise.Proof == nil {
+					t.Fatalf("%s has no proof: %s", m.Subject, m.Raise.NoProof)
+				}
+				proof = m.Raise.Proof
+			}
+			if proof == nil {
+				t.Fatal("no deny lifted by a rewrite")
+			}
+			dir := t.TempDir()
+			paths := writeProof(t, schema, dir, "rewrite", proof)
+			if len(paths) != len(proof.States) {
+				t.Fatalf("%d files for %d states", len(paths), len(proof.States))
+			}
+			last := findOne(t, paths[len(paths)-1])
+			if got := relationshipTexts(t, last.Relationships); !slices.Contains(got, tt.written) {
+				t.Errorf("the last state holds %v, want %s", got, tt.written)
+			}
+
+			if zed == "" {
+				return
+			}
+			if out, err := exec.Command(zed, append([]string{"validate"}, paths...)...).CombinedOutput(); err != nil {
+				t.Errorf("zed validate fails: %v\n%s", err, tail(out))
+			}
+			undone := *proof
+			undone.States = slices.Clone(proof.States)
+			undone.States[len(undone.States)-1].Relationships = undone.States[0].Relationships
+			if out, err := exec.Command(zed, append([]string{"validate"}, writeProof(t, schema, dir, "rewrite-undone", &undone)...)...).CombinedOutput(); err == nil {
+				t.Errorf("zed validate passes without the rewrite\n%s", tail(out))
+			}
+		})
+	}
+}
+
+// A touch is not taken to rewrite a relation an all arrow walks. SpiceDB asks every
+// relationship such an arrow walks and adds its caveat to the answer
+// (internal/graph/check.go:914-938 at v1.57.1), so a relationship written again with a
+// caveat that does not hold fails the arrow, where one that is not there is not walked.
+// No rewrite lifts anything here, and when zed is named it holds the two stores apart:
+// view is denied with the relationship rewritten and granted with it deleted.
+func TestATouchDoesNotRewriteARelationAnAllArrowWalks(t *testing.T) {
+	const schemaText = `caveat flag_ok(flag bool) {
+  flag
+}
+
+definition user {}
+
+definition folder {
+  relation viewer: user
+  permission view = viewer
+}
+
+definition document {
+  relation parent: folder | folder with flag_ok
+  permission view = parent.all(view)
+}`
+	schema, err := Compile("all.zed", nil, 1, schemaText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relationships, err := ParseRelationships("all.yaml", 1, "document:d#parent@folder:f1\ndocument:d#parent@folder:f2\nfolder:f2#viewer@user:mallory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wm := &zanzibar.WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: []*zanzibar.WriteRule{{
+		Resource: "document", Relation: "parent", Operations: []zanzibar.Operation{zanzibar.Touch},
+		Gate: zanzibar.Gate{Anyone: true}, Subject: zanzibar.SubjectSpec{Any: true},
+	}}}
+	sample := zanzibar.Sample{Model: schema.Model, Relationships: relationships, Caveats: schema, Now: time.Now()}
+	for _, m := range zanzibar.Run(sample, wm) {
+		if m.Raise != nil {
+			t.Errorf("%s: a touch of a relation an all arrow walks lifts nothing", m.Subject)
+		}
+	}
+
+	zed := os.Getenv(zedEnv)
+	if zed == "" {
+		return
+	}
+	dir := t.TempDir()
+	for name, store := range map[string]string{
+		"rewritten": "document:d#parent@folder:f1[flag_ok:{\"flag\":false}]\n  document:d#parent@folder:f2\n  folder:f2#viewer@user:mallory\nassertions:\n  assertFalse:\n",
+		"deleted":   "document:d#parent@folder:f2\n  folder:f2#viewer@user:mallory\nassertions:\n  assertTrue:\n",
+	} {
+		file := filepath.Join(dir, name+".yaml")
+		content := "schema: |-\n  " + strings.ReplaceAll(schemaText, "\n", "\n  ") + "\nrelationships: |-\n  " + store + "    - document:d#view@user:mallory\n"
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(zed, "validate", file).CombinedOutput(); err != nil {
+			t.Errorf("%s: zed validate fails: %v\n%s", name, err, tail(out))
+		}
+	}
+}
+
+// A touch rewrites a ban whatever the type of the parameter its writer fills: the engine
+// finds a context of that type that SpiceDB reads and that makes the caveat false, and
+// when zed is named, zed validate passes on the proof. Each caveat here is false only for
+// the last value the engine tries for its type, so that value is one SpiceDB reads.
+func TestATouchRewritesABanWithACaveatOfEachType(t *testing.T) {
+	tests := []struct {
+		typ, expr string
+	}{
+		{typ: "bool", expr: "value"},
+		{typ: "int", expr: "value < 1000000"},
+		{typ: "uint", expr: "value < 1000000"},
+		{typ: "double", expr: "value < 1000000.0"},
+		{typ: "string", expr: `value == ""`},
+		{typ: "bytes", expr: `value == b""`},
+		{typ: "duration", expr: `value < duration("876000h")`},
+		{typ: "timestamp", expr: `value < timestamp("2999-12-31T23:59:59Z")`},
+		{typ: "ipaddress", expr: `!value.in_cidr("192.168.0.0/16")`},
+		{typ: "list<string>", expr: `!("x" in value)`},
+		{typ: "map<bool>", expr: "size(value) > 0"},
+		{typ: "any", expr: `value != ""`},
+	}
+	zed := os.Getenv(zedEnv)
+	for _, tt := range tests {
+		t.Run(tt.typ, func(t *testing.T) {
+			schema, err := Compile("typed.zed", nil, 1, fmt.Sprintf(`caveat in_force(value %s) {
+	%s
+}
+
+definition user {}
+
+definition document {
+	relation viewer: user
+	relation banned: user | user with in_force
+	permission view = viewer - banned
+}`, tt.typ, tt.expr))
+			if err != nil {
+				t.Fatal(err)
+			}
+			relationships, err := ParseRelationships("typed.yaml", 1, "document:readme#viewer@user:mallory\ndocument:readme#banned@user:mallory")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wm := &zanzibar.WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: []*zanzibar.WriteRule{{
+				Resource: "document", Relation: "banned", Operations: []zanzibar.Operation{zanzibar.Touch},
+				Gate: zanzibar.Gate{Anyone: true}, Subject: zanzibar.SubjectSpec{Self: true},
+			}}}
+			sample := zanzibar.Sample{Model: schema.Model, Relationships: relationships, Caveats: schema, Now: time.Now()}
+
+			var proof *zanzibar.Proof
+			for _, m := range zanzibar.Run(sample, wm) {
+				if m.Raise != nil && m.Raise.Kind == "a deny lifted by a rewrite" {
+					proof = m.Raise.Proof
+				}
+			}
+			if proof == nil {
+				t.Fatal("no deny lifted by a rewrite with a proof")
+			}
+			if zed == "" {
+				return
+			}
+			paths := writeProof(t, schema, t.TempDir(), "typed", proof)
+			if out, err := exec.Command(zed, append([]string{"validate"}, paths...)...).CombinedOutput(); err != nil {
+				t.Errorf("zed validate fails: %v\n%s", err, tail(out))
+			}
+		})
 	}
 }
 

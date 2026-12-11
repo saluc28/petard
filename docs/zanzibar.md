@@ -175,7 +175,7 @@ how to have the product's own checker confirm it.
 | ID | What it looks for |
 |---|---|
 | `PTD-ZAN-001` | a caveat parameter the check is meant to supply, which whoever writes the relationship can set instead |
-| `PTD-ZAN-002` | a deny an exclusion keeps, lifted by deleting the tuple it subtracts |
+| `PTD-ZAN-002` | a deny an exclusion keeps, lifted by deleting the tuple it subtracts or, in SpiceDB, by a touch that writes it again in a weaker form |
 | `PTD-ZAN-003` | a relation granted to every object of a type at once, through a wildcard subject |
 | `PTD-ZAN-004` | an object linked across an arrow to one the coalition holds a permission on |
 | `PTD-ZAN-005` | a group an object grants to, a userset or an object it reads, which the coalition can join |
@@ -205,14 +205,14 @@ can a coalition, writing only what the write model allows, raise a permission it
 object that was there before it started. The engine runs a closure from the starting states, the
 relationships of the validation file or the store file and the positions generated from the schema, and labels each
 escalation it finds by its decisive write, the write after which the permission rises (section 7.1
-of the definitions): a delete under an exclusion, a wildcard subject, an arrow link to a controlled
-object, a userset join, a grant written for another, and a self-write behind a permission or an
-open gate. They rest on the write model and are reported only with one, since who writes a relation
-is not in the schema. The report puts them under the write rule behind their decisive write, the
-rule that opens the most first, since a rule is what somebody changes. A raise with another way up
-comes back under the rule of that way on the next run. With -v it adds the whole witness: the writes
-in order that reach the raise and who the write model lets make each, so a multi-write escalation
-shows the setup it needs and not only the write that ends it.
+of the definitions): a delete or a rewrite under an exclusion, a wildcard subject, an arrow link to
+a controlled object, a userset join, a grant written for another, and a self-write behind a
+permission or an open gate. They rest on the write model and are reported only with one, since who
+writes a relation is not in the schema. The report puts them under the write rule behind their
+decisive write, the rule that opens the most first, since a rule is what somebody changes. A raise
+with another way up comes back under the rule of that way on the next run. With -v it adds the whole
+witness: the writes in order that reach the raise and who the write model lets make each, so a
+multi-write escalation shows the setup it needs and not only the write that ends it.
 
 The categories of the registry with no Zanzibar instance, and why, are in section 3 of
 [taxonomy-registry/README.md](../taxonomy-registry/README.md).
@@ -372,7 +372,7 @@ A `writes` entry is a rule for one relation:
 | Field | What |
 |---|---|
 | `resource`, `relation` | the relation written |
-| `operations` | `create`, `touch`, `delete`. A `create` fails on a tuple that is there, whatever its caveat (`internal/datastore/memdb/readwrite.go:66-93` at SpiceDB v1.57.1, `pkg/storage/memory/memory.go:465-474` at OpenFGA v1.23.0), so only a rule that also touches or deletes can lift a conditional tuple |
+| `operations` | `create`, `touch`, `delete`. A `create` fails on a tuple that is there, whatever its caveat (`internal/datastore/memdb/readwrite.go:66-93` at SpiceDB v1.57.1, `pkg/storage/memory/memory.go:465-477` at OpenFGA v1.23.0), and a `delete` makes room. A SpiceDB `touch` writes the tuple in place of the one there (`internal/datastore/memdb/readwrite.go:98-119`), so a rule that touches can lift a conditional tuple, and rewrite a ban an exclusion reads in a weaker form, with a caveat. OpenFGA has no touch and reads `touch` as `create`, so there only a rule that also deletes can lift a conditional tuple |
 | `gate` | who may write: `anyone`, `{ holds: <permission> }` the writer holds on the resource, or `{ service: <name> }` for a write no end user can cause |
 | `subject` | what may be written as the subject: `self`, `any`, a list of types or usersets (`[user, "team#member"]`), or `{ holds: <permission> }` an object that holds the permission on the resource |
 | `wildcard` | whether the writer may write `T:*` |

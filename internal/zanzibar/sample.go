@@ -224,11 +224,12 @@ type Raise struct {
 // The writes in order are the attack path, and the one marked Decisive is the
 // write after which the permission rose, the one the finding is classified by.
 type WitnessStep struct {
-	// Verb is write, delete or create.
+	// Verb is write, rewrite, delete or create.
 	Verb string
 
-	// Tuple is the relationship written or deleted, or the object a creation
-	// brings into being.
+	// Tuple is the relationship written or deleted, with the caveat and the
+	// context a rewrite writes it with, or the object a creation brings into
+	// being.
 	Tuple string
 
 	// Who is who the write model lets make the write, empty when no rule gates
