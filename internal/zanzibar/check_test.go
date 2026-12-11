@@ -528,6 +528,66 @@ func TestCheckAnAllArrowAsksEveryObjectItWalks(t *testing.T) {
 	}
 }
 
+// A union that ends at the way that grants answers with what that way found. A ban
+// through two groups, one of them a loop and the other holding the subject, bans: the
+// loop the walk may have met first is no part of the answer, so it empties neither the
+// exclusion that subtracts the ban nor one that subtracts that exclusion. OpenFGA answers
+// a union with the response of the way that grants (internal/graph/check.go:205-207 at
+// v1.23.0). zed validate v1.2.1 and fga model test v0.9.0 answered show true and hidden
+// false with the groups of the ban in either order.
+func TestCheckAUnionEndsAtTheWayThatGrants(t *testing.T) {
+	group := &Type{
+		Name:      "group",
+		Relations: []*Relation{{Name: "member", Allowed: []Allowed{{Type: "user"}, {Type: "group", Relation: "member"}}}},
+	}
+	doc := &Type{
+		Name: "doc",
+		Relations: []*Relation{
+			{Name: "owner", Allowed: []Allowed{{Type: "user"}}},
+			{Name: "viewer", Allowed: []Allowed{{Type: "user"}}},
+			{Name: "banned", Allowed: []Allowed{{Type: "group", Relation: "member"}}},
+		},
+		Permissions: []*Permission{
+			{Name: "hidden", Expr: Exclusion{Base: Computed{Name: "viewer"}, Subtracted: []Expr{Computed{Name: "banned"}}}},
+			{Name: "show", Expr: Exclusion{Base: Computed{Name: "owner"}, Subtracted: []Expr{Computed{Name: "hidden"}}}},
+		},
+	}
+	model, err := NewModel([]*Type{{Name: "user"}, group, doc}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rest := []Relationship{
+		rel("group:g1", "member", "group:g3#member"), rel("group:g3", "member", "group:g1#member"),
+		rel("group:g2", "member", "user:attacker"),
+		rel("doc:d", "owner", "user:attacker"), rel("doc:d", "viewer", "user:attacker"),
+	}
+	loopFirst := append([]Relationship{rel("doc:d", "banned", "group:g1#member"), rel("doc:d", "banned", "group:g2#member")}, rest...)
+	grantFirst := append([]Relationship{rel("doc:d", "banned", "group:g2#member"), rel("doc:d", "banned", "group:g1#member")}, rest...)
+	for _, walk := range []struct {
+		name string
+		walk Walk
+	}{{"SpiceDB", Walk{}}, {"OpenFGA", Walk{AnswersLoops: true, StopsAtFailedCaveat: true}}} {
+		for _, order := range []struct {
+			name   string
+			tuples []Relationship
+		}{{"the looping group first", loopFirst}, {"the granting group first", grantFirst}} {
+			t.Run(walk.name+", "+order.name, func(t *testing.T) {
+				m := *model
+				m.Walk = walk.walk
+				for ask, want := range map[string]Level{"hidden": No, "show": Yes} {
+					got, err := NewChecker(&m, order.tuples, nil, time.Unix(0, 0)).Check(object("doc:d"), ask, subjectOf("user:attacker"), nil)
+					if err != nil {
+						t.Fatalf("Check %s: %v", ask, err)
+					}
+					if got.Level != want {
+						t.Errorf("%s = %s (cycle %v), want %s", ask, got.Level, got.Cycle, want)
+					}
+				}
+			})
+		}
+	}
+}
+
 // A product's walk decides what a loop on the subtracted side comes to. A loop it walks
 // to a fixpoint, or leaves behind a caveat that fails, is no reason to refuse: the
 // exclusion reads the real answer. A loop behind a caveat nothing decides stays open,

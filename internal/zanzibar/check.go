@@ -301,6 +301,17 @@ func (c *Checker) endsAt(level Level) bool {
 	return level == Yes && !c.waits
 }
 
+// endedAt is what a walk that ends at the way that grants keeps of the loops it met on
+// the way: the mark that a loop was cut, which keeps the answer out of what the checker
+// remembers, and everything else only from the way that grants. OpenFGA answers a union
+// with the response of the way that grants (internal/graph/check.go:205-207 at v1.23.0),
+// and SpiceDB, where it does not wait for every result, ends at the first way that grants
+// as well, so a loop another way met is no part of the answer: it fails nothing and
+// empties no exclusion.
+func endedAt(cycle, deciding cuts) cuts {
+	return cycle&cutLoop | deciding
+}
+
 // direct answers a relation from the relationships stored against it.
 func (c *Checker) direct(resource Object, relation string, subject Subject) (Level, cuts, error) {
 	level, cycle := No, cuts(0)
@@ -332,6 +343,7 @@ func (c *Checker) direct(resource Object, relation string, subject Subject) (Lev
 		}
 		level = or(level, and(got, carried))
 		if c.endsAt(level) {
+			cycle = endedAt(cycle, cut)
 			break
 		}
 	}
@@ -488,6 +500,9 @@ func (c *Checker) combine(resource Object, children []Expr, subject Subject, how
 		}
 		level, cycle = how.combine(level, got), cycle|cut
 		if level == how.decided && (how.decided == No || c.endsAt(level)) {
+			if how.decided == Yes {
+				cycle = endedAt(cycle, cut)
+			}
 			break
 		}
 	}
@@ -522,6 +537,7 @@ func (c *Checker) arrow(resource Object, a Arrow, subject Subject) (Level, cuts,
 		// any of them fails (internal/graph/check.go:859-888 at v1.57.1). Stopping at the
 		// first no would make the answer turn on the order the objects are stored in.
 		if !a.All && level == how.decided && c.endsAt(level) {
+			cycle = endedAt(cycle, cut)
 			break
 		}
 	}
