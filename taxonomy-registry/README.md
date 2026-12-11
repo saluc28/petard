@@ -424,14 +424,14 @@ find, the pattern is not verifiable and stays `status: draft`.
 | `PTD-OPA-011` | ASSUMABLE-IDENTITY | opa | finding | A | `implemented`, a grant on a runtime identity an enforcement point proves, where whoever can deploy the workload it names or hold its credential assumes it |
 | `PTD-OPA-012` | LOOSE-ENFORCEMENT-MATCH | opa | finding | C | `implemented`, a grant on a resource matched as a substring, a prefix, a glob or an unanchored regex, wider than the value the enforcement point serves |
 | `PTD-OPA-013` | DELEGATION-NOT-NARROWED | opa | finding | A | `implemented`, a grant of a requested authority not bounded by the delegator's, so a delegated agent mints scopes the delegating user never held |
-| `PTD-ZAN-001` | SELF-ASSERTED-EXEMPTION | zanzibar | finding | | `implemented`, the first of the Zanzibar engine: a caveat parameter the check is meant to supply, which whoever writes the relationship can fix |
-| `PTD-ZAN-002` | FAIL-OPEN-ON-ABSENCE | zanzibar | finding | | `implemented`, deleting a tuple an exclusion subtracts, or rewriting it in a weaker form, lifts the deny it kept |
-| `PTD-ZAN-003` | GLOBAL-SWITCH | zanzibar | finding | | `implemented`, a wildcard subject grants a relation to every object of a type at once |
-| `PTD-ZAN-004` | TRANSITIVE-GRANT | zanzibar | finding | | `implemented`, an arrow links an object to one the coalition holds a permission on |
-| `PTD-ZAN-005` | ASSUMABLE-IDENTITY | zanzibar | finding | | `implemented`, joining a group an object grants to takes on its access |
-| `PTD-ZAN-006` | DELEGATION-NOT-NARROWED | zanzibar | finding | | `implemented`, a gated write grants to another a right the writer never held |
-| `PTD-ZAN-007` | SPLIT-GRANT | zanzibar | finding | | `implemented`, a weaker permission gates writing a stronger one into the object |
-| `PTD-ZAN-008` | ATTR-SELF-WRITE | zanzibar | finding | | `implemented`, a subject writes itself a relation behind an open gate |
+| `PTD-ZAN-001` | SELF-ASSERTED-EXEMPTION | zanzibar | finding | | `verified`, the first of the Zanzibar engine: a caveat parameter the check is meant to supply, which whoever writes the relationship can fix |
+| `PTD-ZAN-002` | FAIL-OPEN-ON-ABSENCE | zanzibar | finding | | `verified`, deleting a tuple an exclusion subtracts, or rewriting it in a weaker form, lifts the deny it kept |
+| `PTD-ZAN-003` | GLOBAL-SWITCH | zanzibar | finding | | `verified`, a wildcard subject grants a relation to every object of a type at once |
+| `PTD-ZAN-004` | TRANSITIVE-GRANT | zanzibar | finding | | `verified`, an arrow links an object to one the coalition holds a permission on |
+| `PTD-ZAN-005` | ASSUMABLE-IDENTITY | zanzibar | finding | | `verified`, joining a group an object grants to takes on its access |
+| `PTD-ZAN-006` | DELEGATION-NOT-NARROWED | zanzibar | finding | | `verified`, a gated write grants to another a right the writer never held |
+| `PTD-ZAN-007` | SPLIT-GRANT | zanzibar | finding | | `verified`, a weaker permission gates writing a stronger one into the object |
+| `PTD-ZAN-008` | ATTR-SELF-WRITE | zanzibar | finding | | `verified`, a subject writes itself a relation behind an open gate |
 
 Between them the thirteen OPA patterns exercise `binding-resolution`, `concrete-data`, `enforcement-point`,
 `rule-graph` and `taint`. 007 adds no new capability, only a new construct within `rule-graph`,
