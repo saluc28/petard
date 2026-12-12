@@ -76,10 +76,12 @@ type visitKey struct {
 	relation bool
 }
 
-// analyzePolarities walks every permission of the schema, and every gate of the
-// write model, recording the polarity of each relation occurrence. Gates count:
-// a gate is a permission that has to hold, so a relation in it occurs the way it
-// occurs in any permission the coalition wants to satisfy, positively.
+// analyzePolarities walks every permission of the schema, and every gate and subject
+// constraint of the write model, recording the polarity of each relation occurrence.
+// Gates count: a gate is a permission that has to hold, so a relation in it occurs the
+// way it occurs in any permission the coalition wants to satisfy, positively. So does a
+// subject constraint, which the subject has to hold on the resource, and a gate on the
+// subject, which the writer has to hold on each object a subject of the relation names.
 func analyzePolarities(model *Model, wm *WriteModel) *polarities {
 	p := &polarities{
 		model:   model,
@@ -95,6 +97,18 @@ func analyzePolarities(model *Model, wm *WriteModel) *polarities {
 		for _, w := range wm.Writes {
 			if w.Gate.Holds != "" {
 				p.resolve(w.Resource, w.Gate.Holds, positive)
+			}
+			if w.Subject.Holds != "" {
+				p.resolve(w.Resource, w.Subject.Holds, positive)
+			}
+			if w.Gate.HoldsOnSubject != "" {
+				if t := model.Type(w.Resource); t != nil {
+					if relation := t.Relation(w.Relation); relation != nil {
+						for _, allowed := range relation.Allowed {
+							p.resolve(allowed.Type, w.Gate.HoldsOnSubject, positive)
+						}
+					}
+				}
 			}
 		}
 		for _, c := range wm.Creates {

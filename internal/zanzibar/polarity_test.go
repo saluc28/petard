@@ -3,6 +3,7 @@ package zanzibar
 import (
 	"slices"
 	"testing"
+	"time"
 )
 
 // polaritySchema is a schema with a relation in each position: editor only
@@ -67,19 +68,32 @@ func TestPolarities(t *testing.T) {
 	}
 }
 
-// A gate counts as a positive occurrence, so a relation only otherwise negative
-// becomes mixed once a gate reads it.
+// A gate on the resource, a subject constraint and a gate on the subject each name what
+// has to hold for a write, so each counts as a positive occurrence, and document#banned,
+// otherwise negative only, becomes mixed once one of them reads it.
 func TestPolaritiesGateCounts(t *testing.T) {
 	m := polaritySchema(t)
-	wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: []*WriteRule{
-		// A gate that holds document#banned turns banned, otherwise negative
-		// only, into a relation that also occurs positively.
-		{Resource: "document", Relation: "editor", Operations: []Operation{Create}, Gate: Gate{Holds: "banned"}, Subject: SubjectSpec{Self: true}},
-	}}
-	p := analyzePolarities(m, wm)
-	o := p.at(relKey{Type: "document", Relation: "banned"})
-	if !o.pos || !o.neg || !o.mixed() {
-		t.Errorf("banned with a gate on it = %+v, want positive, negative and mixed", o)
+	shelf := &Type{Name: "shelf", Relations: []*Relation{{Name: "item", Allowed: []Allowed{{Type: "document"}}}}}
+	withShelf, err := NewModel(append(slices.Clone(m.Types), shelf), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		rule *WriteRule
+	}{
+		{name: "a gate on the resource", rule: &WriteRule{Resource: "document", Relation: "editor", Operations: []Operation{Create}, Gate: Gate{Holds: "banned"}, Subject: SubjectSpec{Self: true}}},
+		{name: "a subject constraint", rule: &WriteRule{Resource: "document", Relation: "editor", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Holds: "banned"}}},
+		{name: "a gate on the subject", rule: &WriteRule{Resource: "shelf", Relation: "item", Operations: []Operation{Create}, Gate: Gate{HoldsOnSubject: "banned"}, Subject: SubjectSpec{Types: []string{"document"}}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: []*WriteRule{tt.rule}}
+			o := analyzePolarities(withShelf, wm).at(relKey{Type: "document", Relation: "banned"})
+			if !o.pos || !o.neg || !o.mixed() {
+				t.Errorf("banned read by %s = %+v, want positive, negative and mixed", tt.name, o)
+			}
+		})
 	}
 }
 
@@ -214,5 +228,59 @@ func TestSubtractedOnly(t *testing.T) {
 		if !got[ref] {
 			t.Errorf("SubtractedOnly misses %s#%s", ref.Type, ref.Relation)
 		}
+	}
+}
+
+// A relation no permission reads still matters where a write needs it to hold: only a
+// manager of a document may be made its viewer, a subject constraint, or only a manager of
+// a group may share a document with the group's members, a gate on the subject, and anyone
+// may make themselves a manager. The coalition writes manager first, so view rises in two
+// writes.
+func TestARelationOnlyAWriteReadsIsWritten(t *testing.T) {
+	group := &Type{
+		Name: "group",
+		Relations: []*Relation{
+			{Name: "member", Allowed: []Allowed{{Type: "user"}}},
+			{Name: "manager", Allowed: []Allowed{{Type: "user"}}},
+		},
+	}
+	doc := &Type{
+		Name: "doc",
+		Relations: []*Relation{
+			{Name: "manager", Allowed: []Allowed{{Type: "user"}}},
+			{Name: "viewer", Allowed: []Allowed{{Type: "user"}, {Type: "group", Relation: "member"}}},
+		},
+		Permissions: []*Permission{{Name: "view", Expr: Computed{Name: "viewer"}}},
+	}
+	model, err := NewModel([]*Type{{Name: "user"}, group, doc}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := SubjectSpec{Self: true}
+	tests := []struct {
+		name  string
+		rules []*WriteRule
+	}{
+		{name: "a subject constraint", rules: []*WriteRule{
+			{Resource: "doc", Relation: "manager", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: self},
+			{Resource: "doc", Relation: "viewer", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Holds: "manager"}},
+		}},
+		{name: "a gate on the subject", rules: []*WriteRule{
+			{Resource: "group", Relation: "manager", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: self},
+			{Resource: "doc", Relation: "viewer", Operations: []Operation{Create}, Gate: Gate{HoldsOnSubject: "manager"}, Subject: SubjectSpec{Types: []string{"group#member"}}},
+		}},
+	}
+	start := []Relationship{rel("group:g", "member", "user:attacker"), rel("doc:d", "viewer", "user:alice")}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: tt.rules}
+			escalations, err := Escalations(model, wm, nil, start, []Object{object("user:attacker")}, Options{Now: time.Unix(0, 0)})
+			if err != nil {
+				t.Fatalf("Escalations: %v", err)
+			}
+			if len(escalations) != 1 || escalations[0].Permission != "view" || len(escalations[0].Writes) != 2 {
+				t.Errorf("escalations = %+v, want view raised in two writes", escalations)
+			}
+		})
 	}
 }
