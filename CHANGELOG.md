@@ -145,9 +145,12 @@
   loop of relationships met there makes it follow the loop to its depth limit and fail the check,
   even beside a way that grants. An arrow written with `.all()` is asked of every object it walks,
   so a loop behind any one of them fails the check, even when another of them does not hold the
-  target. The engine now answers such a check as no. A raise only such a check held up is no longer
-  reported, and one with another way up shows that way as its witness. OpenFGA answers the loop, and
-  nothing changes for an OpenFGA model.
+  target. The engine now answers such a check as no. Where the coalition can delete a relationship of
+  the loop, a raise that rests on such a check is reported with that delete in its witness and the
+  finding read from the write that grants; a raise with another way up shows that way as its
+  witness, and any other is no longer reported. Before any write, such a check counts at what the
+  relationships grant, so deleting the loop only to get that back is not a raise. OpenFGA answers a
+  loop met there, so such a check does not arise on an OpenFGA model.
 - A write can name an object of the store the coalition did not make, where that can raise its
   access: a userset it is in, or an object across a relation an arrow walks, a folder it already
   views. Deleting a tuple that names one is weighed too. Moving a document into a folder its

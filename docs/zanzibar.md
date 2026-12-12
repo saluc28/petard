@@ -214,6 +214,12 @@ with another way up comes back under the rule of that way on the next run. With 
 witness: the writes in order that reach the raise and who the write model lets make each, so a
 multi-write escalation shows the setup it needs and not only the write that ends it.
 
+A loop of relationships can hold a check below what the relationships grant, as
+[above](#how-a-check-is-answered), and deleting one of its relationships then lets the check rise,
+even one a permission reads only to grant. Such a delete can stand in a witness. It is never the
+decisive write, and a check a loop holds down before any write counts at what the relationships
+grant, so deleting the loop only to get that back is not a raise.
+
 The categories of the registry with no Zanzibar instance, and why, are in section 3 of
 [taxonomy-registry/README.md](../taxonomy-registry/README.md).
 
@@ -345,9 +351,11 @@ expected, so such a check is asked under the first context one of the store's ow
 that decides it the way the proof needs. An OpenFGA escalation with no such context has no proof.
 
 A check the product fails at its depth limit on a loop, as [above](#how-a-check-is-answered), has
-no answer to assert, so an escalation whose proof would ask one has no proof. Nor has one with a
-tuple the product would refuse, such as a write the engine makes without the caveat context or the
-expiration the relation requires. The run lists each escalation without a proof, and why.
+no answer to assert. Before the writes the proof leaves it out: a raise is measured from what the
+relationships grant there, and the store after the writes is where the product answers. Anywhere
+else, an escalation whose proof would ask one has no proof. Nor has one with a tuple the product
+would refuse, such as a write the engine makes without the caveat context or the expiration the
+relation requires. The run lists each escalation without a proof, and why.
 
 A proof carries the schema it was written from, so it goes on passing after the schema in the
 repository is fixed. `-proofs` takes a directory that does not exist yet or is empty, and the proofs

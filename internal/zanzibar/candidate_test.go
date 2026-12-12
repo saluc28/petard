@@ -21,18 +21,11 @@ func escalationsAllTargets(model *Model, wm *WriteModel, caveats CaveatEvaluator
 			return !scope[permRef{typ: q.resource.Type, name: q.name}]
 		})
 	}
-	before := make(map[string]Level, len(targets))
-	raised := make(map[string]target, len(targets))
-	checker0 := NewChecker(model, start, caveats, opts.now())
-	for _, q := range targets {
-		lvl, err := e.coalitionLevel(checker0, q.resource, q.name, coalition)
-		if err != nil {
-			return nil, err
-		}
-		before[q.key()] = lvl
-		raised[q.key()] = q
+	before, err := e.startingLevels(targets)
+	if err != nil {
+		return nil, err
 	}
-	return e.witnesses(raised, before, opts.maxWrites())
+	return e.witnesses(allCandidates(targets), before, opts.maxWrites())
 }
 
 // escSig renders an escalation so two searches can be compared as sets: the

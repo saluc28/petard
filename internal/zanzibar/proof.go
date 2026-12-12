@@ -100,6 +100,10 @@ func ProofYAML(doc *yaml.Node) ([]byte, error) {
 // found.
 var errNoReplay = errors.New("the writes do not give the same answers once applied as the product applies them")
 
+// errLoopFails is a check a proof cannot state: it goes round a loop of relationships
+// the product follows to its depth limit and answers with an error.
+var errLoopFails = errors.New("goes round a loop in the relationships, on which SpiceDB fails at its depth limit rather than answering")
+
 // proofOf replays a witness over the state it starts from, applying each write the way
 // the product does, and asks at each step what the escalation rests on.
 //
@@ -107,7 +111,10 @@ var errNoReplay = errors.New("the writes do not give the same answers once appli
 // tuple that is already there in another form replaces it, where the search keeps
 // both. When that changes an answer, the replay no longer gives the levels the search
 // found, and there is no proof. A check the product fails on a loop has none either:
-// SpiceDB answers it with an error at its depth limit, which no assertion states.
+// SpiceDB answers it with an error at its depth limit, which no assertion states. The
+// one check left out for that is the target before the writes: a raise there is
+// measured from what the relationships grant (engine.startingLevels), and the state
+// after the writes, where the product answers, is what shows it.
 func proofOf(s Sample, esc Escalation) (*Proof, error) {
 	if len(esc.coalition) == 0 {
 		return nil, errNoReplay
@@ -125,14 +132,17 @@ func proofOf(s Sample, esc Escalation) (*Proof, error) {
 	state := ProofState{Relationships: store.list()}
 	checker := r.checker(state.Relationships)
 	before, err := r.ask(checker, Assertion{Resource: esc.Object, Name: esc.Permission, Subject: Subject{Object: coalition[0]}}, No)
-	if err != nil {
+	switch {
+	case errors.Is(err, errLoopFails):
+		// The product fails the check before the writes, so the proof starts after them.
+	case err != nil:
 		return nil, err
-	}
-	if before.Level != esc.Before {
+	case before.Level != esc.Before:
 		return nil, errNoReplay
+	default:
+		before.Why = "Before the writes, " + holdsText(before.Assertion) + "."
+		state.Checks = append(state.Checks, before)
 	}
-	before.Why = "Before the writes, " + holdsText(before.Assertion) + "."
-	state.Checks = append(state.Checks, before)
 
 	var made []string
 	for i, step := range esc.Writes {
@@ -273,7 +283,7 @@ func (r replay) ask(checker *Checker, a Assertion, want Level) (ProofCheck, erro
 		return ProofCheck{}, err
 	}
 	if result.Cycle && result.Level != Yes {
-		return ProofCheck{}, fmt.Errorf("checking %s goes round a loop in the relationships, on which SpiceDB fails at its depth limit rather than answering", a)
+		return ProofCheck{}, fmt.Errorf("checking %s %w", a, errLoopFails)
 	}
 	a.Level = result.Level
 	c := ProofCheck{Assertion: a}

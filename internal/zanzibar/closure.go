@@ -495,6 +495,11 @@ type move struct {
 	// an all arrow, whose relations are not rewritten (engine.available).
 	rewrites *Relationship
 	never    bool
+
+	// unloops is true on a delete of a tuple a permission reads only positively, one on a
+	// loop of relationships (engine.loopTuples): it takes the loop away, so a check the loop
+	// held below what the relationships grant can rise, which is how such a delete raises.
+	unloops bool
 }
 
 // writesTuple reports whether a move adds a tuple. A pure creation move brings
@@ -509,6 +514,13 @@ func (m move) writesTuple() bool { return m.rel.Relation != "" && !m.del }
 // a weaker form only where it occurs negatively, the two directions that raise a
 // permission; the other direction only lowers one, so it is never a move. A
 // relation that occurs in both, which E1 rules out of an exact run, offers both.
+//
+// A loop is where that rule bends. A product can answer a check that meets a loop of
+// relationships below what they grant (Model.Walk): SpiceDB fails it, and OpenFGA denies
+// an exclusion whose subtracted side meets one. So deleting a tuple of the loop, read
+// only positively, can raise that check. Where the checker reads loops as the least
+// fixpoint does, the reading saturation uses, a loop holds nothing down and such a delete
+// only lowers, so it is a move only where the checker reads loops as the product does.
 func (e *engine) available(checker *Checker, state *stateSet, objects []Object) ([]move, error) {
 	var moves []move
 	domain := e.domain(state, objects)
@@ -517,6 +529,7 @@ func (e *engine) available(checker *Checker, state *stateSet, objects []Object) 
 	for _, r := range tuples {
 		written[tupleIdentity(r)] = true
 	}
+	var loops map[string]bool
 
 	for _, rule := range e.wm.Writes {
 		relation := e.relation(rule.Resource, rule.Relation)
@@ -526,12 +539,13 @@ func (e *engine) available(checker *Checker, state *stateSet, objects []Object) 
 		occ := e.pol.at(relKey{Type: rule.Resource, Relation: rule.Relation})
 		canAdd := writes(rule.Operations) && occ.pos
 		canDelete := deletes(rule.Operations) && (occ.neg || occ.mixedAll)
+		canUnloop := deletes(rule.Operations) && !canDelete && occ.pos && !checker.model.Walk.leastFixpoint
 		// A rewrite leaves the tuple where it was in a weaker form, and an all arrow walks it
 		// still, with its caveat (internal/graph/check.go:914-938 at SpiceDB v1.57.1), where
 		// the search keeps no tuple for a form that never holds. So a relation an all arrow
 		// walks is not rewritten: the search would read the arrow over fewer tuples.
 		canRewrite := e.touches(rule.Operations) && occ.neg && !occ.mixedAll
-		if !canAdd && !canDelete && !canRewrite {
+		if !canAdd && !canDelete && !canUnloop && !canRewrite {
 			continue
 		}
 		for _, resource := range domain[rule.Resource] {
@@ -569,9 +583,12 @@ func (e *engine) available(checker *Checker, state *stateSet, objects []Object) 
 					}
 				}
 			}
-			if canDelete {
+			if canDelete || canUnloop {
+				if canUnloop && loops == nil {
+					loops = e.loopTuples(tuples)
+				}
 				for _, rel := range tuples {
-					if rel.Resource != resource || rel.Relation != rule.Relation {
+					if rel.Resource != resource || rel.Relation != rule.Relation || (canUnloop && !loops[tupleKey(rel)]) {
 						continue
 					}
 					gated, err := e.subjectGateHolds(checker, rule.Gate, rel.Subject, objects)
@@ -586,7 +603,7 @@ func (e *engine) available(checker *Checker, state *stateSet, objects []Object) 
 						return nil, err
 					}
 					if allowed {
-						moves = append(moves, move{rel: rel, rule: rule, del: true})
+						moves = append(moves, move{rel: rel, rule: rule, del: true, unloops: canUnloop})
 					}
 				}
 			}

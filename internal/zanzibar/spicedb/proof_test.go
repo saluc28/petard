@@ -239,6 +239,82 @@ definition document {
 	}
 }
 
+// A loop that SpiceDB fails a check on stands between the attacker and view: the
+// document is its own parent, and view reads the parent in the base of an exclusion,
+// which SpiceDB answers only once every way has, so the check follows the loop to its
+// depth limit and fails even once the attacker is a viewer. Deleting the loop is the
+// second write, and the finding is read from the first, the viewer write, with a proof
+// that zed validate passes, when zed is named, and that fails once its last state holds
+// the store before the writes.
+func TestALoopDeletedForARaiseHasAProof(t *testing.T) {
+	schema, err := Compile("loop.zed", nil, 1, `definition user {}
+
+definition doc {
+	relation parent: doc
+	relation viewer: user
+	relation banned: user
+	permission view = (viewer + parent->view) - banned
+}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relationships, err := ParseRelationships("loop.yaml", 1, "doc:d#parent@doc:d\ndoc:d#banned@user:bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wm := &zanzibar.WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: []*zanzibar.WriteRule{
+		{Resource: "doc", Relation: "viewer", Operations: []zanzibar.Operation{zanzibar.Create}, Gate: zanzibar.Gate{Anyone: true}, Subject: zanzibar.SubjectSpec{Self: true}},
+		{Resource: "doc", Relation: "parent", Operations: []zanzibar.Operation{zanzibar.Create, zanzibar.Delete}, Gate: zanzibar.Gate{Anyone: true}, Subject: zanzibar.SubjectSpec{Any: true}},
+	}}
+	sample := zanzibar.Sample{Model: schema.Model, Relationships: relationships, Caveats: schema, Now: time.Now()}
+	var proof *zanzibar.Proof
+	var viewer string
+	for _, m := range zanzibar.Run(sample, wm) {
+		if m.Raise == nil || !slices.ContainsFunc(m.Raise.Witness, func(s zanzibar.WitnessStep) bool {
+			return s.Verb == "delete" && s.Tuple == "doc:d#parent@doc:d"
+		}) {
+			continue
+		}
+		for _, s := range m.Raise.Witness {
+			if s.Decisive {
+				viewer = s.Tuple
+			}
+		}
+		if !strings.HasPrefix(viewer, "doc:d#viewer@") {
+			t.Errorf("%s %s is read from %q, want the viewer write", m.PatternID, m.Subject, viewer)
+		}
+		if m.Raise.Proof == nil {
+			t.Fatalf("%s %s has no proof: %s", m.PatternID, m.Subject, m.Raise.NoProof)
+		}
+		proof = m.Raise.Proof
+	}
+	if proof == nil {
+		t.Fatal("no raise deletes the loop")
+	}
+	dir := t.TempDir()
+	paths := writeProof(t, schema, dir, "unloop", proof)
+	last := findOne(t, paths[len(paths)-1])
+	if got := relationshipTexts(t, last.Relationships); slices.Contains(got, "doc:d#parent@doc:d") || !slices.Contains(got, viewer) {
+		t.Errorf("the last state holds %v, want %s written and the loop deleted", got, viewer)
+	}
+
+	zed := os.Getenv(zedEnv)
+	if zed == "" {
+		return
+	}
+	if out, err := exec.Command(zed, append([]string{"validate"}, paths...)...).CombinedOutput(); err != nil {
+		t.Errorf("zed validate fails: %v\n%s", err, tail(out))
+	}
+	// SpiceDB fails the check before the writes, so the proof states nothing there and
+	// starts after them; the store before the writes is put back by hand.
+	undone := *proof
+	undone.States = slices.Clone(proof.States)
+	undone.States[len(undone.States)-1].Relationships = relationships
+	if out, err := exec.Command(zed, append([]string{"validate"}, writeProof(t, schema, dir, "unloop-undone", &undone)...)...).CombinedOutput(); err == nil {
+		t.Errorf("zed validate passes without the writes\n%s", tail(out))
+	}
+}
+
 // A touch is not taken to rewrite a relation an all arrow walks. SpiceDB asks every
 // relationship such an arrow walks and adds its caveat to the answer
 // (internal/graph/check.go:914-938 at v1.57.1), so a relationship written again with a

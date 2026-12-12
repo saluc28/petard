@@ -415,13 +415,107 @@ func TestEscalationsKeepARaiseALoopTakesBack(t *testing.T) {
 	}
 }
 
-// decisiveWrite reads past a trailing creation to the rule write a raise rests
-// on, so a report and a gate check name the link rather than a setup write the
-// witness order left last. A witness of only creations falls back to the last.
+// A loop in the relationships that SpiceDB fails on can stand between the coalition and
+// a raise. view reads the parent of a document in the base of an exclusion, and the
+// document is its own parent, so a check of view follows the loop to its depth limit and
+// fails even once the attacker makes itself a viewer. A rule that deletes parent takes
+// the loop away, and view rises in two writes; the finding is read from the viewer
+// write, since the delete only takes away what made the check fail. Without that rule
+// the check keeps failing and nothing rises. OpenFGA answers the loop, so there the
+// viewer write raises view on its own. A coalition already a viewer gets back by the
+// delete what the relationships grant it, which is no raise.
+func TestALoopTheProductFailsOnIsDeletedForARaise(t *testing.T) {
+	doc := &Type{
+		Name: "doc",
+		Relations: []*Relation{
+			{Name: "parent", Allowed: []Allowed{{Type: "doc"}}},
+			{Name: "viewer", Allowed: []Allowed{{Type: "user"}}},
+			{Name: "banned", Allowed: []Allowed{{Type: "user"}}},
+		},
+		Permissions: []*Permission{{Name: "view", Expr: Exclusion{
+			Base:       Union{Children: []Expr{Computed{Name: "viewer"}, Arrow{Through: "parent", Target: "view"}}},
+			Subtracted: []Expr{Computed{Name: "banned"}},
+		}}},
+	}
+	model, err := NewModel([]*Type{{Name: "user"}, doc}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := object("doc:d")
+	attacker := object("user:attacker")
+	viewer := rel("doc:d", "viewer", "user:attacker")
+	loop := rel("doc:d", "parent", "doc:d")
+	start := []Relationship{loop, rel("doc:d", "banned", "user:bob")}
+	tests := []struct {
+		name     string
+		walk     Walk
+		deletes  bool
+		viewer   bool
+		witness  []Relationship
+		category Category
+	}{
+		{name: "SpiceDB, parent deleted", deletes: true, witness: []Relationship{viewer, loop}, category: CategoryAttrSelfWrite},
+		{name: "SpiceDB, parent kept"},
+		{name: "OpenFGA", walk: Walk{AnswersLoops: true}, deletes: true, witness: []Relationship{viewer}, category: CategoryAttrSelfWrite},
+		{name: "SpiceDB, a viewer already", deletes: true, viewer: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := *model
+			m.Walk = tt.walk
+			parent := []Operation{Create}
+			if tt.deletes {
+				parent = append(parent, Delete)
+			}
+			wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: []*WriteRule{
+				{Resource: "doc", Relation: "viewer", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Self: true}},
+				{Resource: "doc", Relation: "parent", Operations: parent, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Any: true}},
+			}}
+			from := slices.Clone(start)
+			if tt.viewer {
+				from = append(from, viewer)
+			}
+			findings, err := Classify(&m, wm, nil, from, []Object{attacker}, Options{Now: time.Unix(0, 0)})
+			if err != nil {
+				t.Fatalf("Classify: %v", err)
+			}
+			if tt.witness == nil {
+				escs, err := Escalations(&m, wm, nil, from, []Object{attacker}, Options{Now: time.Unix(0, 0)})
+				if err != nil {
+					t.Fatalf("Escalations: %v", err)
+				}
+				if len(findings) > 0 || len(escs) > 0 {
+					t.Errorf("findings = %+v and escalations = %+v, want none", findings, escs)
+				}
+				return
+			}
+			if len(findings) != 1 || findings[0].Object != d || findings[0].Permission != "view" || findings[0].After != Yes {
+				t.Fatalf("findings = %+v, want view raised to yes", findings)
+			}
+			f := findings[0]
+			var got []Relationship
+			for _, w := range f.Writes {
+				got = append(got, w.Relationship)
+			}
+			if !slices.Equal(got, tt.witness) {
+				t.Errorf("witness = %v, want %v", got, tt.witness)
+			}
+			if f.Category != tt.category || f.DecisiveWrite.Relationship != viewer {
+				t.Errorf("category %s from %v, want %s from the viewer write", f.Category, f.DecisiveWrite.Relationship, tt.category)
+			}
+		})
+	}
+}
+
+// decisiveWrite reads past a trailing creation, or a delete that takes a loop away, to
+// the rule write a raise rests on, so a report and a gate check name the link rather
+// than a setup write the witness order left last. A witness of only those falls back to
+// the last.
 func TestDecisiveWrite(t *testing.T) {
 	link := WriteStep{Relationship: rel("org:o", "granted", "binding:b"), Rule: &WriteRule{}}
 	create1 := WriteStep{Relationship: rel("binding:b", "bearer", "user:x"), Creation: &CreationRule{}}
 	create2 := WriteStep{Relationship: rel("binding:b", "role", "role:admin"), Creation: &CreationRule{}}
+	unloop := WriteStep{Relationship: rel("org:o", "parent", "org:o"), Rule: &WriteRule{}, Delete: true, Unloop: true}
 
 	tests := []struct {
 		name   string
@@ -433,6 +527,8 @@ func TestDecisiveWrite(t *testing.T) {
 		{name: "link last", writes: []WriteStep{create1, link}, want: link.Relationship.String(), ok: true},
 		{name: "creation last, link earlier", writes: []WriteStep{link, create2}, want: link.Relationship.String(), ok: true},
 		{name: "all creations fall back to the last", writes: []WriteStep{create1, create2}, want: create2.Relationship.String(), ok: true},
+		{name: "a loop taken away last, link earlier", writes: []WriteStep{link, unloop}, want: link.Relationship.String(), ok: true},
+		{name: "a loop taken away alone falls back to it", writes: []WriteStep{unloop}, want: unloop.Relationship.String(), ok: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

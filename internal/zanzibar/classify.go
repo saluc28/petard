@@ -122,27 +122,29 @@ func classifyScoped(model *Model, wm *WriteModel, caveats CaveatEvaluator, start
 // last of the witness, except that a creation only builds the coalition's own
 // object and matches no row: when the last write is a creation, the category is
 // read instead from the rule write in the witness that links the pre-existing
-// object, and that write is returned so a report names it. The rows are checked
-// in order, so the first match wins and the categories need not be mutually
-// exclusive.
+// object, and that write is returned so a report names it. A delete that takes a
+// loop away matches no row either, and is passed over the same way. The rows are
+// checked in order, so the first match wins and the categories need not be
+// mutually exclusive.
 func (e *engine) classify(esc Escalation) (Category, WriteStep, bool, error) {
 	step, ok := esc.Decisive()
 	if !ok {
 		return "", WriteStep{}, false, nil
 	}
-	if step.Creation == nil {
+	if step.Creation == nil && !step.Unloop {
 		cat, ok, err := e.classifyStep(esc, step, len(esc.Writes)-1)
 		return cat, step, ok, err
 	}
 	// The last write is a creation, which brings one of the coalition's own
-	// objects into being and is none of the eight kinds. A raise on a
-	// pre-existing object is reached through a rule write that links it to that
-	// object; the witness holds such a write, but the order can leave a setup
-	// creation at the end when the controlled object took more than one write to
-	// build. Scan back from the last so the write nearest the raise is labeled.
+	// objects into being and is none of the eight kinds, or a delete that takes
+	// away a loop that held a check down, which only gives back what the
+	// relationships grant. A raise on a pre-existing object is reached through a
+	// rule write that links it to that object; the witness holds such a write, but
+	// the order can leave a setup write at the end. Scan back from the last so the
+	// write nearest the raise is labeled.
 	for i := len(esc.Writes) - 1; i >= 0; i-- {
 		w := esc.Writes[i]
-		if w.Creation != nil {
+		if w.Creation != nil || w.Unloop {
 			continue
 		}
 		cat, ok, err := e.classifyStep(esc, w, i)

@@ -19,6 +19,12 @@ type WriteStep struct {
 	// brings what makes it true.
 	Rewrite bool
 
+	// Unloop is true when the step deletes a tuple a permission reads only positively,
+	// one on a loop of relationships that holds a check below what they grant, to take
+	// the loop away. It gives the check back what the relationships grant, so a raise
+	// past that rests on another write of the witness, which a finding is read from.
+	Unloop bool
+
 	// Rule is the write rule that allowed the step, nil when the step is a
 	// creation or one of the tuples a creation writes.
 	Rule *WriteRule
@@ -74,16 +80,17 @@ func (e Escalation) Decisive() (WriteStep, bool) {
 }
 
 // decisiveWrite is the write a raise is attributed to for a report or a gate
-// check: the last write of the witness that is not a creation. A creation only
-// builds the coalition's own object, so when the witness order leaves one last,
-// the write the raise rests on is the earlier rule write that links the
-// pre-existing object. A witness that is all creations, touching no
-// pre-existing object, falls back to the positional last. The classifier skips
-// trailing creations the same way, but keeps looking earlier for a write that
-// matches a category, which this single step need not.
+// check: the last write of the witness that is neither a creation nor a delete
+// that takes a loop away. A creation only builds the coalition's own object, so
+// when the witness order leaves one last, the write the raise rests on is the
+// earlier rule write that links the pre-existing object; a delete that takes a
+// loop away only gives back what the relationships grant. A witness of those
+// alone falls back to the positional last. The classifier skips them the same
+// way, but keeps looking earlier for a write that matches a category, which this
+// single step need not.
 func (e Escalation) decisiveWrite() (WriteStep, bool) {
 	for i := len(e.Writes) - 1; i >= 0; i-- {
-		if e.Writes[i].Creation == nil {
+		if e.Writes[i].Creation == nil && !e.Writes[i].Unloop {
 			return e.Writes[i], true
 		}
 	}
@@ -126,14 +133,9 @@ func escalationsScoped(model *Model, wm *WriteModel, caveats CaveatEvaluator, st
 			return !scope[permRef{typ: q.resource.Type, name: q.name}]
 		})
 	}
-	before := make(map[string]Level, len(targets))
-	checker0 := NewChecker(model, start, caveats, opts.now())
-	for _, q := range targets {
-		lvl, err := e.coalitionLevel(checker0, q.resource, q.name, coalition)
-		if err != nil {
-			return nil, err
-		}
-		before[q.key()] = lvl
+	before, err := e.startingLevels(targets)
+	if err != nil {
+		return nil, err
 	}
 
 	// A scoped search is the proposal pass. When a mixed writable relation breaks
@@ -155,6 +157,24 @@ func escalationsScoped(model *Model, wm *WriteModel, caveats CaveatEvaluator, st
 		return nil, nil
 	}
 	return e.witnesses(raised, before, opts.maxWrites())
+}
+
+// startingLevels is the level the coalition holds each target at in the starting state,
+// the level a raise is measured from. Loops are read there as the least fixpoint reads
+// them, which is what the product answers wherever no loop holds its check down: one a
+// loop holds down at the start is held at what the relationships grant it, so a delete
+// that takes the loop away and gives that back is no raise (engine.available).
+func (e *engine) startingLevels(targets []target) (map[string]Level, error) {
+	checker := NewChecker(e.boundingModel(), e.start.list(), e.caveats, e.opts.now())
+	before := make(map[string]Level, len(targets))
+	for _, q := range targets {
+		level, err := e.coalitionLevel(checker, q.resource, q.name, e.coalition)
+		if err != nil {
+			return nil, err
+		}
+		before[q.key()] = level
+	}
+	return before, nil
 }
 
 // candidateTargets is the targets a bounded search could find above their
@@ -402,6 +422,7 @@ func steps(path []move) []WriteStep {
 			Relationship: mv.rel,
 			Delete:       mv.del,
 			Rewrite:      mv.rewrites != nil,
+			Unloop:       mv.unloops,
 			Rule:         mv.rule,
 			Creation:     mv.creates,
 			Writer:       mv.writer,
