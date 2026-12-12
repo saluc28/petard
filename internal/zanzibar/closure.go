@@ -1,6 +1,7 @@
 package zanzibar
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -1102,8 +1103,7 @@ func (e *engine) weakerForm(checker *Checker, rule *WriteRule, relation *Relatio
 		}
 		if conditional == nil && held == Yes {
 			written.Caveat = &CaveatUse{Name: a.Caveat}
-			// The search keys a tuple by its caveat and not by the context written with it,
-			// so a form with the caveat the tuple carries already cannot stand apart from it.
+			// A form the same as the tuple, caveat and context alike, changes nothing.
 			if tupleKey(written) != tupleKey(rel) {
 				conditional = &move{rel: written, rule: rule, writer: Subject{Object: writer}, rewrites: &rel}
 			}
@@ -1244,13 +1244,22 @@ func (s *stateSet) clone() *stateSet {
 	return c
 }
 
-// tupleKey identifies a tuple for the set. It carries the caveat name and the
-// expiration flag, not the caveat context: a tuple the coalition writes with a
-// writer-filled caveat is the same move whatever satisfiable value it chooses.
+// tupleKey identifies a tuple for the set: its resource, relation and subject, the caveat
+// it carries and the context written with it, and whether it expires. Two forms that
+// differ in their context alone stand apart, since a check answers them apart: the
+// context written on a tuple wins over the check's (internal/caveats/run.go:223-230 at
+// SpiceDB v1.57.1), so a tuple whose context makes its caveat false holds for no check,
+// and the same tuple with no context waits on the check.
 func tupleKey(r Relationship) string {
 	key := tupleIdentity(r)
 	if r.Caveat != nil {
-		key += "[" + r.Caveat.Name + "]"
+		key += "[" + r.Caveat.Name
+		if r.Caveat.Context != nil {
+			// A context holds only values JSON has, so it always encodes.
+			context, _ := json.Marshal(r.Caveat.Context)
+			key += ":" + string(context)
+		}
+		key += "]"
 	}
 	if r.Expires != nil {
 		key += "!exp"

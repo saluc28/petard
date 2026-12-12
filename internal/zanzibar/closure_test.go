@@ -253,6 +253,78 @@ func TestAWriteOverATupleNeedsARuleThatReplaces(t *testing.T) {
 	}
 }
 
+// A grant whose own context makes its caveat false holds for no check. Written again with
+// the caveat and no context, its parameter left to the application, it waits on the check,
+// so view rises to conditional: SpiceDB's touch writes it in place of the one there, and in
+// either product a delete makes room for a create. A create alone cannot land on it, and
+// OpenFGA has no touch. viewer occurs only positively, so E1 holds, and the closure, held
+// to brute force, reaches the same.
+func TestAGrantItsContextTurnsOffIsWrittenAgainForTheCheck(t *testing.T) {
+	now := time.Unix(0, 0)
+	doc := &Type{
+		Name:        "doc",
+		Relations:   []*Relation{{Name: "viewer", Allowed: []Allowed{{Type: "user", Caveat: "flag_ok"}}}},
+		Permissions: []*Permission{{Name: "view", Expr: Computed{Name: "viewer"}}},
+	}
+	model, err := NewModel([]*Type{{Name: "user"}, doc}, []*Caveat{{Name: "flag_ok", Parameters: []Parameter{{Name: "open", Type: "bool"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := rel("doc:d", "viewer", "user:attacker")
+	grant.Caveat = &CaveatUse{Name: "flag_ok", Context: map[string]any{"open": false}}
+	start := []Relationship{grant}
+	attacker := []Object{object("user:attacker")}
+
+	tests := []struct {
+		name       string
+		operations []Operation
+		noTouch    bool
+		after      Level
+	}{
+		{name: "touch", operations: []Operation{Touch}, after: Conditional},
+		{name: "create and delete", operations: []Operation{Create, Delete}, after: Conditional},
+		{name: "create alone", operations: []Operation{Create}, after: No},
+		{name: "touch, with no touch", operations: []Operation{Touch}, noTouch: true, after: No},
+		{name: "create and delete, with no touch", operations: []Operation{Create, Delete}, noTouch: true, after: Conditional},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := *model
+			m.NoTouch = tt.noTouch
+			wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: []*WriteRule{{
+				Resource: "doc", Relation: "viewer", Operations: tt.operations,
+				Gate: Gate{Anyone: true}, Subject: SubjectSpec{Self: true},
+				Caveats: []CaveatWrite{{Name: "flag_ok", Parameters: map[string]Filler{"open": FillerApplication}}},
+			}}}
+			escalations, err := Escalations(&m, wm, contextCaveats{}, start, attacker, Options{Now: now})
+			if err != nil {
+				t.Fatalf("Escalations: %v", err)
+			}
+			if tt.after == No {
+				if len(escalations) > 0 {
+					t.Errorf("view rises: %+v", escalations)
+				}
+				return
+			}
+			if len(escalations) != 1 || escalations[0].After != tt.after {
+				t.Fatalf("escalations = %+v, want view raised to %s", escalations, tt.after)
+			}
+			reach, err := Closure(&m, wm, contextCaveats{}, start, attacker, Options{Now: now})
+			if err != nil {
+				t.Fatalf("Closure: %v", err)
+			}
+			view, err := reach.Holds(object("doc:d"), "view")
+			if err != nil {
+				t.Fatalf("Holds view: %v", err)
+			}
+			if view != tt.after {
+				t.Errorf("coalition view = %s, want %s", view, tt.after)
+			}
+			assertSaturated(t, &m, wm, contextCaveats{}, start, attacker, reach)
+		})
+	}
+}
+
 // A create is still free to write a tuple that is not there. What it cannot do is land on
 // one that is, so another subject's conditional tuple stops nobody.
 func TestACreateIsHeldBackOnlyByTheSameTuple(t *testing.T) {
@@ -301,6 +373,7 @@ func TestATouchRewritesABanItCanWeaken(t *testing.T) {
 	withHeld := []Allowed{{Type: "user", Caveat: "held"}, {Type: "user", Caveat: "flag_ok"}}
 	expiring := func(r *Relationship) { r.Expires = &later }
 	heldTrue := func(r *Relationship) { r.Caveat = &CaveatUse{Name: "held", Context: map[string]any{"open": true}} }
+	flagTrue := func(r *Relationship) { r.Caveat = &CaveatUse{Name: "flag_ok", Context: map[string]any{"open": true}} }
 	tests := []struct {
 		name       string
 		banned     []Allowed
@@ -317,6 +390,7 @@ func TestATouchRewritesABanItCanWeaken(t *testing.T) {
 		{name: "the application fills the caveat", banned: withCaveat, filler: FillerApplication, operations: []Operation{Touch}, after: Conditional},
 		{name: "an expiring ban, the application fills the caveat", banned: withExpiration, ban: expiring, filler: FillerApplication, operations: []Operation{Touch}, after: Conditional},
 		{name: "a ban its context makes true, the application fills the caveat", banned: withHeld, ban: heldTrue, filler: FillerApplication, operations: []Operation{Touch}, after: Conditional},
+		{name: "a ban its context makes true, written again with that caveat for the application", banned: withCaveat, ban: flagTrue, filler: FillerApplication, operations: []Operation{Touch}, after: Conditional},
 		{name: "no form takes a caveat", banned: []Allowed{{Type: "user"}}, filler: FillerWriter, operations: []Operation{Touch}, after: No},
 		{name: "a product with no touch", banned: withCaveat, filler: FillerWriter, operations: []Operation{Touch}, noTouch: true, after: No},
 		{name: "a create", banned: withCaveat, filler: FillerWriter, operations: []Operation{Create}, after: No},
