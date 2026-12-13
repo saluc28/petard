@@ -54,10 +54,10 @@ type ClassifiedEscalation struct {
 	// DecisiveWrite is the write the category was read from. It is the last
 	// write of the witness in the usual case, but when that write only builds
 	// objects the coalition made, it is the write in the witness that links the
-	// pre-existing object instead, the write the category describes: a rule write,
-	// or a tuple a creation writes on an object the coalition did not make. A
-	// report names this write, so its heading and its "written by" line agree even
-	// when the witness order left a setup creation at the end.
+	// pre-existing object instead, the write the category describes: a write on
+	// an object the coalition did not make, by a rule or by a creation. A report
+	// names this write, so its heading and its "written by" line agree even when
+	// the witness order left a setup write at the end.
 	DecisiveWrite WriteStep
 
 	// DefeatsExpiry marks a raise whose decisive write sets a relationship the
@@ -121,15 +121,15 @@ func classifyScoped(model *Model, wm *WriteModel, caveats CaveatEvaluator, start
 
 // classify labels an escalation by the first row of the section 7.1 table its
 // decisive write matches, and returns that write. The decisive write is the last
-// of the witness, except where that write only builds an object the coalition
-// made, the birth of one or a tuple on one, which matches no row: the category
+// of the witness, except where that write only builds objects the coalition
+// made, the birth of one or a write on one, which matches no row: the category
 // is read instead from the write in the witness that links the pre-existing
-// object, and that write is returned so a report names it. The link is a rule
-// write, or a tuple a creation writes on an object the coalition did not make,
-// read as a rule write of that tuple would be (classifyStep). A delete that
-// takes a loop away matches no row either, and is passed over the same way. The
-// rows are checked in order, so the first match wins and the categories need
-// not be mutually exclusive.
+// object, and that write is returned so a report names it. The link is a write
+// on an object the coalition did not make, by a rule or by a creation, a tuple
+// a creation writes being read as a rule write of it would be (classifyStep). A
+// delete that takes a loop away matches no row either, and is passed over the
+// same way. The rows are checked in order, so the first match wins and the
+// categories need not be mutually exclusive.
 func (e *engine) classify(esc Escalation) (Category, WriteStep, bool, error) {
 	step, ok := esc.Decisive()
 	if !ok {
@@ -143,10 +143,10 @@ func (e *engine) classify(esc Escalation) (Category, WriteStep, bool, error) {
 	// The last write only builds objects the coalition made and is none of the
 	// eight kinds, or it is a delete that takes away a loop that held a check
 	// down, which only gives back what the relationships grant. A raise on a
-	// pre-existing object rests on another write, a rule write or a tuple a
-	// creation writes on an object the coalition did not make; the witness holds
-	// one, but the order can leave a setup write at the end. Scan back from the
-	// last so the write nearest the raise is labeled.
+	// pre-existing object rests on another write, one on an object the coalition
+	// did not make; the witness holds one, but the order can leave a setup write
+	// at the end. Scan back from the last so the write nearest the raise is
+	// labeled.
 	for i := len(esc.Writes) - 1; i >= 0; i-- {
 		w := esc.Writes[i]
 		if w.onlyBuildsCreated(created) || w.Unloop {
@@ -233,20 +233,20 @@ func (e *engine) classifyStep(esc Escalation, step WriteStep, i int) (Category, 
 	return "", false, nil
 }
 
-// onlyBuildsCreated reports whether a step of a creation only builds objects
-// the coalition made: the birth of an object, or a tuple written on an object a
-// creation of the witness made, which created holds. No raise on a pre-existing
-// object rests on such a step. A tuple a creation writes on an object the
-// coalition did not make, one it is made in or its creator, changes that object
-// as a rule write would.
+// onlyBuildsCreated reports whether a write only builds objects the coalition
+// made: the birth of an object, or a write on an object a creation of the
+// witness made, which created holds, whether a rule or a creation writes it.
+// Such a write matches no row of the table: a raise on a pre-existing object is
+// read from a write on an object the coalition did not make. A raise whose
+// witness holds only such writes, as a birth that a wildcard of the starting
+// state grants to, is not classified.
 func (w WriteStep) onlyBuildsCreated(created map[Object]bool) bool {
-	return w.Creation != nil && (w.Relationship.Relation == "" || created[w.Relationship.Resource])
+	return w.Relationship.Relation == "" || created[w.Relationship.Resource]
 }
 
-// gate is the gate a write passed: its rule's, or for a tuple a creation writes
-// on an object it is made in, that object's gate, and the creation's own gate
-// for its other steps. It is the zero Gate for a write no rule or creation
-// allowed.
+// gate is the gate a write passed on the object it writes: its rule's, or for a
+// tuple a creation writes on an object it is made in, that object's gate. It is
+// the zero Gate for any other write.
 func (w WriteStep) gate() Gate {
 	switch {
 	case w.Rule != nil:
@@ -257,7 +257,6 @@ func (w WriteStep) gate() Gate {
 				return on.Gate
 			}
 		}
-		return w.Creation.Gate
 	}
 	return Gate{}
 }

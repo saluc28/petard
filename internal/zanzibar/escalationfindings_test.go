@@ -8,9 +8,9 @@ import (
 
 // stepText renders one write of a witness for the evidence view. Each kind of
 // step reads differently: a rule write and a delete name the gate they pass, a
-// creation names the object it makes, and a tuple a creation writes rides on the
-// creation's own gate, or, on an object it is made in, on that object's gate,
-// rather than carrying one of its own.
+// creation names the object it makes, and every step of a creation names who
+// may make the creation, the permissions its `on` entries ask or, made in no
+// object, its own gate.
 func TestStepTextDescribesEachKindOfWrite(t *testing.T) {
 	tests := []struct {
 		name string
@@ -60,9 +60,31 @@ func TestStepTextDescribesEachKindOfWrite(t *testing.T) {
 			want: "write folder:created-0#viewer@user:mallory (anyone, through POST /folders)",
 		},
 		{
-			name: "a tuple a creation writes on the object it is made in rides on that object's gate",
+			name: "a tuple a creation writes on the object it is made in names the permission asked there",
 			step: madeInDoc,
-			want: "write doc:d#viewer@user:mallory (whoever holds comment, through POST /folders)",
+			want: "write doc:d#viewer@user:mallory (whoever holds comment on doc, through POST /folders)",
+		},
+		{
+			name: "a tuple a creation writes on the object it makes names it too",
+			step: WriteStep{
+				Relationship: rel("folder:created-0", "member", "user:mallory"),
+				Creation:     madeInDoc.Creation,
+				Created:      object("folder:created-0"),
+				On:           madeInDoc.On,
+			},
+			want: "write folder:created-0#member@user:mallory (whoever holds comment on doc, through POST /folders)",
+		},
+		{
+			name: "a creation made in several objects names each permission it asks",
+			step: WriteStep{
+				Creation: &CreationRule{Creates: "folder", Gate: Gate{Anyone: true}, Via: "POST /folders", On: []OnSpec{
+					{Type: "doc", Gate: Gate{Holds: "comment"}},
+					{Type: "role", Gate: Gate{Anyone: true}},
+					{Type: "team", Gate: Gate{Holds: "edit"}},
+				}},
+				Created: object("folder:created-0"),
+			},
+			want: "create folder:created-0 (whoever holds comment on doc and edit on team, through POST /folders)",
 		},
 	}
 	for _, tt := range tests {
@@ -89,7 +111,7 @@ var madeInDoc = WriteStep{
 }
 
 // The decisive write heads a group of findings as who may make it and what it writes,
-// and a tuple a creation writes is told as the creation, behind the gate it passed.
+// and a tuple a creation writes is told as the creation, behind the permissions it asks.
 func TestDecisiveTextNamesWhoMayMakeTheWrite(t *testing.T) {
 	tests := []struct {
 		name string
@@ -109,7 +131,7 @@ func TestDecisiveTextNamesWhoMayMakeTheWrite(t *testing.T) {
 		{
 			name: "a tuple a creation writes on the object it is made in",
 			step: madeInDoc,
-			want: "whoever holds comment may create folder writing doc#viewer, through POST /folders",
+			want: "whoever holds comment on doc may create folder writing doc#viewer, through POST /folders",
 		},
 	}
 	for _, tt := range tests {

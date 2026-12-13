@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // patternID is the registry id of the pattern a decisive-write category belongs
@@ -237,16 +238,14 @@ func witnessDetails(writes []WriteStep) []Detail {
 }
 
 // stepText describes one write of a witness: the tuple it adds, rewrites or
-// removes, or the object it creates, and who the write model lets make it. A
-// tuple a creation writes on its own new object rides on the creation's gate,
-// named at the create step above it, so it carries no gate of its own.
+// removes, or the object it creates, and who the write model lets make it. Every
+// step of a creation names who may make the creation.
 func stepText(w WriteStep) string {
-	verb, what, gate, via := stepFields(w)
+	verb, what, who, via := stepFields(w)
 	line := verb + " " + what
-	if gate == (Gate{}) {
+	if who == "" {
 		return line
 	}
-	who := gatePhrase(gate)
 	if via != "" {
 		who += ", through " + via
 	}
@@ -254,40 +253,51 @@ func stepText(w WriteStep) string {
 }
 
 // stepFields reads the parts of a witness step from the write alone: the verb,
-// what it writes or creates, the gate it passes, and the endpoint it goes
-// through. The schema position of the relation needs the model, so the caller
-// that has one resolves it. The two readers of a witness, the -v path lines and
-// petard why, share this so they describe a write the same way.
-func stepFields(w WriteStep) (verb, what string, gate Gate, via string) {
+// what it writes or creates, who may make it, empty when no gate is given, and
+// the endpoint it goes through. The schema position of the relation needs the model,
+// so the caller that has one resolves it. The two readers of a witness, the -v
+// path lines and petard why, share this so they describe a write the same way.
+func stepFields(w WriteStep) (verb, what, who, via string) {
 	switch {
 	case w.Delete:
 		verb, what = "delete", w.Relationship.String()
-		if w.Rule != nil {
-			gate, via = w.Rule.Gate, w.Rule.Via
-		}
 	case w.Rewrite:
 		verb, what = "rewrite", writtenForm(w.Relationship)
-		if w.Rule != nil {
-			gate, via = w.Rule.Gate, w.Rule.Via
-		}
-	case w.Creation != nil:
-		// Whoever may create the object makes both its birth and the tuples the
-		// creation writes, so each carries the creation's gate, or for a tuple on
-		// an object it is made in, the gate of that object. A birth writes no
-		// tuple of its own, so it is named by the object it brings in.
-		gate, via = w.gate(), w.Creation.Via
-		if w.Relationship.Relation == "" {
-			verb, what = "create", w.Created.String()
-		} else {
-			verb, what = "write", w.Relationship.String()
-		}
+	case w.Creation != nil && w.Relationship.Relation == "":
+		// A birth writes no tuple of its own, so it is named by the object it
+		// brings in.
+		verb, what = "create", w.Created.String()
 	default:
 		verb, what = "write", w.Relationship.String()
-		if w.Rule != nil {
-			gate, via = w.Rule.Gate, w.Rule.Via
+	}
+	switch {
+	case w.Creation != nil:
+		// Whoever may make the creation makes its birth and every tuple it writes.
+		who, via = creationWho(w.Creation), w.Creation.Via
+	case w.Rule != nil && w.Rule.Gate != (Gate{}):
+		who, via = gatePhrase(w.Rule.Gate), w.Rule.Via
+	}
+	return verb, what, who, via
+}
+
+// creationWho names who may make a creation: whoever holds the permissions its
+// gates ask on the objects it is made in, each named with the type of its
+// object, or anyone where they ask none. A creation made in no object is gated
+// by its own gate.
+func creationWho(c *CreationRule) string {
+	if len(c.On) == 0 {
+		return gatePhrase(c.Gate)
+	}
+	var held []string
+	for _, on := range c.On {
+		if on.Gate.Holds != "" {
+			held = append(held, on.Gate.Holds+" on "+on.Type)
 		}
 	}
-	return verb, what, gate, via
+	if len(held) == 0 {
+		return "anyone"
+	}
+	return "whoever holds " + strings.Join(held, " and ")
 }
 
 // witnessOf resolves the writes of a classified escalation for a report: each
@@ -299,15 +309,16 @@ func witnessOf(c ClassifiedEscalation, model *Model) []WitnessStep {
 	decisive := stepKey(c.DecisiveWrite)
 	steps := make([]WitnessStep, 0, len(c.Writes))
 	for _, w := range c.Writes {
-		verb, what, gate, via := stepFields(w)
+		verb, what, who, via := stepFields(w)
 		step := WitnessStep{
 			Verb:     verb,
 			Tuple:    what,
 			At:       relationPosition(model, w),
 			Decisive: stepKey(w) == decisive,
+			Who:      who,
 		}
-		if gate != (Gate{}) {
-			step.Who, step.Via = gatePhrase(gate), via
+		if who != "" {
+			step.Via = via
 		}
 		steps = append(steps, step)
 	}
@@ -416,7 +427,7 @@ func decisiveText(dw WriteStep) string {
 	case dw.Rule != nil:
 		who, via = gatePhrase(dw.Rule.Gate), dw.Rule.Via
 	case dw.Creation != nil:
-		who, what, via = gatePhrase(dw.gate()), "create "+dw.Creation.Creates+" writing "+relation, dw.Creation.Via
+		who, what, via = creationWho(dw.Creation), "create "+dw.Creation.Creates+" writing "+relation, dw.Creation.Via
 	}
 	if via != "" {
 		via = ", through " + via

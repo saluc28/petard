@@ -458,27 +458,47 @@ func TestClassifyLabelsARaiseMadeOnlyByCreations(t *testing.T) {
 	}
 }
 
-// A tuple a creation writes on an object another creation made, the folder it is made
-// in, is passed over as a tuple on the object it makes is: neither changes an object
-// the coalition did not make. A raise that ends with one is labeled by the link to the
-// pre-existing document alone.
-func TestClassifyPassesOverATupleOnAnObjectTheCoalitionMade(t *testing.T) {
-	wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes",
-		Writes: []*WriteRule{{Resource: "doc", Relation: "parent", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Types: []string{"folder"}}}},
-		Creates: []*CreationRule{
-			{Creates: "folder", Gate: Gate{Anyone: true}},
-			{Creates: "team", Gate: Gate{Anyone: true}, On: []OnSpec{{Type: "folder", Gate: Gate{Anyone: true}}}, Writes: []CreationWrite{
+// A write on a folder the coalition made, joining it after filing a document in it,
+// changes no object that was there, whether a creation made in the folder writes it or
+// a rule does. A raise that ends with one is labeled only by the rule write that files
+// the pre-existing document, the rule to change.
+func TestClassifyPassesOverAWriteOnAnObjectTheCoalitionMade(t *testing.T) {
+	file := &WriteRule{Resource: "doc", Relation: "parent", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Types: []string{"folder"}}}
+	makeFolder := &CreationRule{Creates: "folder", Gate: Gate{Anyone: true}}
+	tests := []struct {
+		name    string
+		writes  []*WriteRule
+		creates []*CreationRule
+	}{
+		{
+			name:   "a tuple a creation made in the folder writes",
+			writes: []*WriteRule{file},
+			creates: []*CreationRule{makeFolder, {Creates: "team", Gate: Gate{Anyone: true}, On: []OnSpec{{Type: "folder", Gate: Gate{Anyone: true}}}, Writes: []CreationWrite{
 				{Resource: "folder", Relation: "member", Subject: CreatorPlaceholder},
-			}},
+			}}},
+		},
+		{
+			name:    "a rule write",
+			writes:  []*WriteRule{file, {Resource: "folder", Relation: "member", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Self: true}}},
+			creates: []*CreationRule{makeFolder},
 		},
 	}
-	cs, err := Classify(filedDocs(t), wm, nil, []Relationship{rel("doc:d", "owner", "user:olivia")}, []Object{object("user:mallory")}, Options{Now: time.Unix(0, 0)})
-	if err != nil {
-		t.Fatalf("Classify: %v", err)
-	}
-	got := categoriesOn(cs, object("doc:d"), "view")
-	if !slices.Equal(got, []Category{CategoryTransitiveGrant}) {
-		t.Errorf("categories on doc:d#view = %v, want only %s", got, CategoryTransitiveGrant)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: tt.writes, Creates: tt.creates}
+			cs, err := Classify(filedDocs(t), wm, nil, []Relationship{rel("doc:d", "owner", "user:olivia")}, []Object{object("user:mallory")}, Options{Now: time.Unix(0, 0)})
+			if err != nil {
+				t.Fatalf("Classify: %v", err)
+			}
+			if got := categoriesOn(cs, object("doc:d"), "view"); !slices.Equal(got, []Category{CategoryTransitiveGrant}) {
+				t.Fatalf("categories on doc:d#view = %v, want only %s", got, CategoryTransitiveGrant)
+			}
+			for _, c := range cs {
+				if c.Object == object("doc:d") && c.Permission == "view" && c.DecisiveWrite.Rule != file {
+					t.Errorf("decisive write = %+v, want the rule write that files the document", c.DecisiveWrite)
+				}
+			}
+		})
 	}
 }
 

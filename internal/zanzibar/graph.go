@@ -150,12 +150,13 @@ func (b *escalationBuilder) add(f attackerEscalation) {
 
 	created := createdObjects(f.esc.moves)
 	for _, step := range f.esc.Writes {
-		if step.onlyBuildsCreated(created) {
+		if step.Creation != nil && step.onlyBuildsCreated(created) {
 			// A creation's birth and the tuples it writes on an object the
 			// coalition made build the coalition's own objects, not a write on a
 			// pre-existing attribute, so they are not an edge of the attack path on
 			// the object under attack. A tuple it writes on an object the coalition
-			// did not make is one.
+			// did not make is one, as every rule write is, each a call the
+			// coalition makes through the endpoint the rule names.
 			continue
 		}
 		attribute := attributeID(step.Relationship)

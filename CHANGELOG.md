@@ -194,12 +194,13 @@
   no local gate to hold it. Before, both were printed as "no safe gate", which overstated a harmless
   relation.
 - An escalation a coalition reaches by creating an object it controls and linking a pre-existing
-  object to it through a gated write is now reported when the witness ends in one of the creation's
-  own writes rather than the link. The category is read from the link, the rule write the raise
-  rests on, instead of the creation that the witness order left last, and the safe-gate proposals
-  read it the same way, so a gate is no longer called safe when the raise it would allow ends the
-  witness with a setup write. This is the role-binding RBAC self-escalation, where holding the
-  permission to manage policies is enough to bind oneself to a stronger role.
+  object to it through a gated write is now reported when the witness ends in a setup write on the
+  object it made, one of the creation's own writes or a rule write such as joining it, rather than
+  the link. The category and the rule a report names are read from the link, the write the raise
+  rests on, instead of the setup write the witness order left last. The safe-gate proposals read
+  past the creation's own writes the same way, so a gate is no longer called safe when the raise it
+  would allow ends the witness with one. This is the role-binding RBAC self-escalation, where
+  holding the permission to manage policies is enough to bind oneself to a stronger role.
 - A permission is no longer read as held when the side an exclusion subtracts comes back to itself
   through a loop of relationships. SpiceDB fails that check at its depth limit.
 - A deny lifted by deleting a relationship was missed when the relation reached the exclusion through
@@ -228,8 +229,11 @@
   the document it is made in under the new folder, with its creator as a member, lets the creator
   view the document. Such a tuple is now read as a rule write of it would be, by the creator and
   behind the gate of its `on` entry, and the raise is reported under the creation, `anyone may
-  create folder writing doc#parent`. The `-v` path names that gate on the tuple's line, and in
-  BloodHound the tuple is a `PTD_WrittenBy` edge.
+  create folder writing doc#parent`. In BloodHound the tuple is a `PTD_WrittenBy` edge.
+- In the `-v` path and in `petard why`, a step of a creation made in an object named the creation's
+  own gate, often `anyone`, though its `on` entries ask a permission. Each step now names the
+  permissions those entries ask, by type, `whoever holds edit on folder`, and so does the heading
+  of a raise a creation makes.
 
 ## [0.6.0] - 2026-10-23
 

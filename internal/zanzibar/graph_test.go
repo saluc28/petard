@@ -135,6 +135,31 @@ func TestEscalationGraph(t *testing.T) {
 				"PTD_CanPerform user:olivia -> doc:d map[permissions:[comment view]]",
 			},
 		},
+		{
+			// A rule write on the folder the coalition made, joining it, is an edge, a
+			// call the coalition makes. The raise is the link of the document to it.
+			name:          "a rule write on a folder the coalition made",
+			model:         filedDocs,
+			relationships: []Relationship{rel("doc:d", "owner", "user:olivia")},
+			writes: []*WriteRule{
+				{Resource: "doc", Relation: "parent", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Types: []string{"folder"}}, Via: "PUT /docs/folder"},
+				{Resource: "folder", Relation: "member", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Self: true}, Via: "POST /folders/join"},
+			},
+			creates: []*CreationRule{{Creates: "folder", Gate: Gate{Anyone: true}, Via: "POST /folders"}},
+			nodes: []string{
+				"PTD_Principal user:attacker",
+				"PTD_Resource doc:d",
+				"PTD_Attribute doc:d#parent",
+				"PTD_Attribute folder:created-0#member",
+				"PTD_Principal user:olivia",
+			},
+			edges: []string{
+				"PTD_WrittenBy doc:d#parent -> user:attacker map[via:PUT /docs/folder]",
+				"PTD_WrittenBy folder:created-0#member -> user:attacker map[via:POST /folders/join]",
+				"PTD_CanEscalateTo user:attacker -> doc:d map[patterns:[PTD-ZAN-004] permissions:[view]]",
+				"PTD_CanPerform user:olivia -> doc:d map[permissions:[comment view]]",
+			},
+		},
 	}
 
 	for _, tt := range tests {

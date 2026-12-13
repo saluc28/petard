@@ -88,7 +88,8 @@ func (e Escalation) Decisive() (WriteStep, bool) {
 // away only gives back what the relationships grant. A witness of those alone
 // falls back to the positional last. The classifier, unlike this, reads a tuple
 // a creation writes on an object the coalition did not make as a write a raise
-// can rest on.
+// can rest on, and passes over a rule write on an object the coalition made,
+// which a gate check keeps: a proposed rule can be the one that makes it.
 func (e Escalation) decisiveWrite() (WriteStep, bool) {
 	for i := len(e.Writes) - 1; i >= 0; i-- {
 		if e.Writes[i].Creation == nil && !e.Writes[i].Unloop {
