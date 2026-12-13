@@ -272,9 +272,10 @@ func stepFields(w WriteStep) (verb, what string, gate Gate, via string) {
 		}
 	case w.Creation != nil:
 		// Whoever may create the object makes both its birth and the tuples the
-		// creation writes on it, so each carries the creation's gate. A birth
-		// writes no tuple of its own, so it is named by the object it brings in.
-		gate, via = w.Creation.Gate, w.Creation.Via
+		// creation writes, so each carries the creation's gate, or for a tuple on
+		// an object it is made in, the gate of that object. A birth writes no
+		// tuple of its own, so it is named by the object it brings in.
+		gate, via = w.gate(), w.Creation.Via
 		if w.Relationship.Relation == "" {
 			verb, what = "create", w.Created.String()
 		} else {
@@ -406,16 +407,19 @@ func ruleVerb(w WriteStep) string {
 }
 
 // decisiveText describes the decisive write: who the write model lets make it,
-// what it writes or deletes, and where.
+// what it writes or deletes, and where. A tuple a creation writes is told as the
+// creation that writes it, the rule somebody changes to close the raise.
 func decisiveText(dw WriteStep) string {
-	verb := ruleVerb(dw)
-	who := "a coalition subject"
-	via := ""
-	if dw.Rule != nil {
-		who = gatePhrase(dw.Rule.Gate)
-		if dw.Rule.Via != "" {
-			via = ", through " + dw.Rule.Via
-		}
+	relation := dw.Relationship.Resource.Type + "#" + dw.Relationship.Relation
+	who, what, via := "a coalition subject", ruleVerb(dw)+" "+relation, ""
+	switch {
+	case dw.Rule != nil:
+		who, via = gatePhrase(dw.Rule.Gate), dw.Rule.Via
+	case dw.Creation != nil:
+		who, what, via = gatePhrase(dw.gate()), "create "+dw.Creation.Creates+" writing "+relation, dw.Creation.Via
 	}
-	return fmt.Sprintf("%s may %s %s#%s%s", who, verb, dw.Relationship.Resource.Type, dw.Relationship.Relation, via)
+	if via != "" {
+		via = ", through " + via
+	}
+	return who + " may " + what + via
 }

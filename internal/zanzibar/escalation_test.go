@@ -507,14 +507,17 @@ func TestALoopTheProductFailsOnIsDeletedForARaise(t *testing.T) {
 	}
 }
 
-// decisiveWrite reads past a trailing creation, or a delete that takes a loop away, to
-// the rule write a raise rests on, so a report and a gate check name the link rather
-// than a setup write the witness order left last. A witness of only those falls back to
+// decisiveWrite reads past every step of a creation, or a delete that takes a loop away,
+// to the last rule write, so a gate check finds the rule write a raise rests on rather
+// than a write the witness order left after it. A tuple a creation writes on a
+// pre-existing object is passed over too: it passes the creation's gates, and a rule
+// write before it still takes part in the raise. A witness of only those falls back to
 // the last.
 func TestDecisiveWrite(t *testing.T) {
 	link := WriteStep{Relationship: rel("org:o", "granted", "binding:b"), Rule: &WriteRule{}}
-	create1 := WriteStep{Relationship: rel("binding:b", "bearer", "user:x"), Creation: &CreationRule{}}
-	create2 := WriteStep{Relationship: rel("binding:b", "role", "role:admin"), Creation: &CreationRule{}}
+	create1 := WriteStep{Relationship: rel("binding:b", "bearer", "user:x"), Creation: &CreationRule{}, Created: object("binding:b")}
+	create2 := WriteStep{Relationship: rel("binding:b", "role", "role:admin"), Creation: &CreationRule{}, Created: object("binding:b")}
+	createdLink := WriteStep{Relationship: rel("org:o", "member", "user:x"), Creation: &CreationRule{}, Created: object("binding:b")}
 	unloop := WriteStep{Relationship: rel("org:o", "parent", "org:o"), Rule: &WriteRule{}, Delete: true, Unloop: true}
 
 	tests := []struct {
@@ -526,6 +529,7 @@ func TestDecisiveWrite(t *testing.T) {
 		{name: "no writes", writes: nil, ok: false},
 		{name: "link last", writes: []WriteStep{create1, link}, want: link.Relationship.String(), ok: true},
 		{name: "creation last, link earlier", writes: []WriteStep{link, create2}, want: link.Relationship.String(), ok: true},
+		{name: "a creation's tuple on an object that was there, last", writes: []WriteStep{link, createdLink}, want: link.Relationship.String(), ok: true},
 		{name: "all creations fall back to the last", writes: []WriteStep{create1, create2}, want: create2.Relationship.String(), ok: true},
 		{name: "a loop taken away last, link earlier", writes: []WriteStep{link, unloop}, want: link.Relationship.String(), ok: true},
 		{name: "a loop taken away alone falls back to it", writes: []WriteStep{unloop}, want: unloop.Relationship.String(), ok: true},

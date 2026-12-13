@@ -148,16 +148,20 @@ func (b *escalationBuilder) add(f attackerEscalation) {
 	b.node(attacker.String(), graph.NodeKindPrincipal, f.hypothetical)
 	b.node(f.esc.Object.String(), graph.NodeKindResource, f.position)
 
+	created := createdObjects(f.esc.moves)
 	for _, step := range f.esc.Writes {
-		if step.Creation != nil {
-			// A creation and its tuples build the coalition's own objects, not a
-			// write on a pre-existing attribute, so they are not an edge of the
-			// attack path on the object under attack.
+		if step.onlyBuildsCreated(created) {
+			// A creation's birth and the tuples it writes on an object the
+			// coalition made build the coalition's own objects, not a write on a
+			// pre-existing attribute, so they are not an edge of the attack path on
+			// the object under attack. A tuple it writes on an object the coalition
+			// did not make is one.
 			continue
 		}
 		attribute := attributeID(step.Relationship)
-		// A delete carries no writer (the closure records none for it), so the
-		// principal that lifted the deny is the attacker that made the move.
+		// A delete and a creation's tuple carry no writer (the closure records
+		// none for them), so the principal that made the move is the attacker,
+		// the creator of every creation.
 		writer := step.Writer.Object
 		if writer == (Object{}) {
 			writer = attacker
@@ -280,11 +284,14 @@ func attributeID(r Relationship) string {
 	return r.Resource.String() + "#" + r.Relation
 }
 
-// writeVia is the endpoint a write goes through, as the write model's rule
-// gives it, empty when the step is a delete the rule left without one.
+// writeVia is the endpoint a write goes through, as the write model's rule or
+// creation gives it, empty where it names none.
 func writeVia(step WriteStep) string {
-	if step.Rule != nil {
+	switch {
+	case step.Rule != nil:
 		return step.Rule.Via
+	case step.Creation != nil:
+		return step.Creation.Via
 	}
 	return ""
 }

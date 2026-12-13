@@ -758,6 +758,15 @@ func (e *engine) onCombos(checker *Checker, rule *CreationRule, objects []Object
 	return combos, nil
 }
 
+// creator is the coalition subject that makes every creation, the first of the
+// coalition, and false for a coalition with none.
+func (e *engine) creator() (Object, bool) {
+	if len(e.coalition) == 0 {
+		return Object{}, false
+	}
+	return e.coalition[0], true
+}
+
 // fillCreationWrite turns a creation write into a tuple, its placeholders filled
 // with the created object, the creator and the On objects. The creator is the
 // coalition, written as its first subject.
@@ -778,10 +787,7 @@ func (e *engine) fillObject(ref string, created Object, ons map[string]Object) (
 	case CreatedPlaceholder:
 		return created, true
 	case CreatorPlaceholder:
-		if len(e.coalition) == 0 {
-			return Object{}, false
-		}
-		return e.coalition[0], true
+		return e.creator()
 	}
 	if on, ok := ons[ref]; ok {
 		return on, true

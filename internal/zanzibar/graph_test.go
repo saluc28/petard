@@ -41,6 +41,7 @@ func TestEscalationGraph(t *testing.T) {
 		model         func(t *testing.T) *Model
 		relationships []Relationship
 		writes        []*WriteRule
+		creates       []*CreationRule
 		nodes         []string
 		edges         []string
 	}{
@@ -106,6 +107,34 @@ func TestEscalationGraph(t *testing.T) {
 				"PTD_CanEscalateTo user:mallory -> document:roadmap map[patterns:[PTD-ZAN-002] permissions:[access]]",
 			},
 		},
+		{
+			// The tuple the creation writes on its own folder builds the coalition's object
+			// and is no edge; the one it writes on the document is.
+			name:          "a link a creation writes on the document",
+			model:         filedDocs,
+			relationships: []Relationship{rel("doc:d", "owner", "user:olivia")},
+			creates: []*CreationRule{{
+				Creates: "folder",
+				Gate:    Gate{Anyone: true},
+				On:      []OnSpec{{Type: "doc", Gate: Gate{Anyone: true}}},
+				Writes: []CreationWrite{
+					{Resource: CreatedPlaceholder, Relation: "member", Subject: CreatorPlaceholder},
+					{Resource: "doc", Relation: "parent", Subject: CreatedPlaceholder},
+				},
+				Via: "POST /folders",
+			}},
+			nodes: []string{
+				"PTD_Principal user:attacker",
+				"PTD_Resource doc:d",
+				"PTD_Attribute doc:d#parent",
+				"PTD_Principal user:olivia",
+			},
+			edges: []string{
+				"PTD_WrittenBy doc:d#parent -> user:attacker map[via:POST /folders]",
+				"PTD_CanEscalateTo user:attacker -> doc:d map[patterns:[PTD-ZAN-004] permissions:[view]]",
+				"PTD_CanPerform user:olivia -> doc:d map[permissions:[comment view]]",
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -115,7 +144,7 @@ func TestEscalationGraph(t *testing.T) {
 				Relationships: tt.relationships,
 				Now:           time.Unix(0, 0),
 			}
-			wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: tt.writes}
+			wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: tt.writes, Creates: tt.creates}
 
 			g, err := EscalationGraph(s, wm)
 			if err != nil {

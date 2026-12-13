@@ -223,6 +223,13 @@
   an `.all()` arrow. A new object that does not hold the target makes the arrow false, so such a
   creation can lower a permission, and the run took it for one that only raises. It is now weighed
   as one that can lower a permission, and the raise another write reaches is reported.
+- A raise a creation makes on its own was found and not reported. A creation can write a tuple on
+  an object it is made in, and that tuple can be all a raise needs: a creation of a folder that files
+  the document it is made in under the new folder, with its creator as a member, lets the creator
+  view the document. Such a tuple is now read as a rule write of it would be, by the creator and
+  behind the gate of its `on` entry, and the raise is reported under the creation, `anyone may
+  create folder writing doc#parent`. The `-v` path names that gate on the tuple's line, and in
+  BloodHound the tuple is a `PTD_WrittenBy` edge.
 
 ## [0.6.0] - 2026-10-23
 

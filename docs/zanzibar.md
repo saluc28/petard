@@ -210,8 +210,9 @@ escalation it finds by its decisive write, the write after which the permission 
 of the definitions): a delete, a rewrite or a link under an exclusion, a wildcard subject, an arrow
 link to a controlled object, a userset join, a grant written for another, and a self-write behind a
 permission or an open gate. They rest on the write model and are reported only with one, since who
-writes a relation is not in the schema. The report puts them under the write rule behind their
-decisive write, the rule that opens the most first, since a rule is what somebody changes. A raise
+writes a relation is not in the schema. The report puts them under the rule behind their decisive
+write, a write rule or a creation, the one that opens the most first, since a rule is what somebody
+changes. A raise
 with another way up comes back under the rule of that way on the next run. With -v it adds the whole
 witness: the writes in order that reach the raise and who the write model lets make each, so a
 multi-write escalation shows the setup it needs and not only the write that ends it.
@@ -415,7 +416,9 @@ creates:
 
 A `creates` entry holds `creates`, a `gate`, an optional `on` (the objects it is made in, each
 with its own gate), `writes`, the tuples it writes, where `{created}` stands for the object just
-made and `{creator}` for the coalition that made it, and `evidence`, as a write rule does.
+made and `{creator}` for the coalition that made it, and `evidence`, as a write rule does. A tuple
+it writes on an object it is made in is weighed as a write rule's write of it would be, by the
+creator and behind the gate of that `on` entry, so a raise can rest on a creation alone.
 
 ## Evidence in the source
 

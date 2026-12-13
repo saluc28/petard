@@ -1,6 +1,7 @@
 package zanzibar
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -8,7 +9,8 @@ import (
 // stepText renders one write of a witness for the evidence view. Each kind of
 // step reads differently: a rule write and a delete name the gate they pass, a
 // creation names the object it makes, and a tuple a creation writes rides on the
-// creation's own gate rather than carrying one of its own.
+// creation's own gate, or, on an object it is made in, on that object's gate,
+// rather than carrying one of its own.
 func TestStepTextDescribesEachKindOfWrite(t *testing.T) {
 	tests := []struct {
 		name string
@@ -57,11 +59,63 @@ func TestStepTextDescribesEachKindOfWrite(t *testing.T) {
 			},
 			want: "write folder:created-0#viewer@user:mallory (anyone, through POST /folders)",
 		},
+		{
+			name: "a tuple a creation writes on the object it is made in rides on that object's gate",
+			step: madeInDoc,
+			want: "write doc:d#viewer@user:mallory (whoever holds comment, through POST /folders)",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := stepText(tt.step); got != tt.want {
 				t.Errorf("stepText() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// madeInDoc is a tuple a creation writes on the document it is made in, which only a
+// commenter of that document may make, whatever the creation's own gate says.
+var madeInDoc = WriteStep{
+	Relationship: rel("doc:d", "viewer", "user:mallory"),
+	Creation: &CreationRule{
+		Creates: "folder",
+		Gate:    Gate{Anyone: true},
+		On:      []OnSpec{{Type: "doc", Gate: Gate{Holds: "comment"}}},
+		Via:     "POST /folders",
+	},
+	Created: object("folder:created-0"),
+	On:      map[string]Object{"doc": object("doc:d")},
+}
+
+// The decisive write heads a group of findings as who may make it and what it writes,
+// and a tuple a creation writes is told as the creation, behind the gate it passed.
+func TestDecisiveTextNamesWhoMayMakeTheWrite(t *testing.T) {
+	tests := []struct {
+		name string
+		step WriteStep
+		want string
+	}{
+		{
+			name: "a rule write",
+			step: WriteStep{Relationship: rel("doc:d", "viewer", "user:mallory"), Rule: &WriteRule{Gate: Gate{Anyone: true}, Via: "POST /viewers"}},
+			want: "anyone may write doc#viewer, through POST /viewers",
+		},
+		{
+			name: "a delete",
+			step: WriteStep{Relationship: rel("doc:d", "banned", "user:mallory"), Delete: true, Rule: &WriteRule{Gate: Gate{Holds: "edit"}}},
+			want: "whoever holds edit may delete doc#banned",
+		},
+		{
+			name: "a tuple a creation writes on the object it is made in",
+			step: madeInDoc,
+			want: "whoever holds comment may create folder writing doc#viewer, through POST /folders",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := decisiveText(tt.step); got != tt.want {
+				t.Errorf("decisiveText() = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -184,6 +238,36 @@ func TestARaiseWithAnotherWayUpComesBackUnderThatRule(t *testing.T) {
 	}
 	if onlyViewer := causes(selfWrite("viewer")); onlyViewer["edit"] != "" {
 		t.Errorf("with the editor rule gone, edit is still told under %q", onlyViewer["edit"])
+	}
+}
+
+// A raise a creation makes alone, filing a document in the folder it makes, is a
+// finding, told under the creation, the rule to change to close it.
+func TestARaiseMadeOnlyByACreationIsReported(t *testing.T) {
+	wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Creates: []*CreationRule{{
+		Creates: "folder",
+		Gate:    Gate{Anyone: true},
+		On:      []OnSpec{{Type: "doc", Gate: Gate{Anyone: true}}},
+		Writes: []CreationWrite{
+			{Resource: CreatedPlaceholder, Relation: "member", Subject: CreatorPlaceholder},
+			{Resource: "doc", Relation: "parent", Subject: CreatedPlaceholder},
+		},
+		Via: "POST /folders",
+	}}}
+	sample := Sample{
+		Model:         filedDocs(t),
+		Relationships: []Relationship{rel("doc:d", "owner", "user:olivia")},
+		Now:           time.Unix(0, 0),
+	}
+	var causes []string
+	for _, m := range Run(sample, wm) {
+		if m.PatternID == "PTD-ZAN-004" && m.Raise != nil && m.Raise.Permission == "view" {
+			causes = append(causes, m.Raise.Cause)
+		}
+	}
+	want := []string{"anyone may create folder writing doc#parent, through POST /folders"}
+	if !slices.Equal(causes, want) {
+		t.Errorf("PTD-ZAN-004 on doc#view told under %q, want %q", causes, want)
 	}
 }
 

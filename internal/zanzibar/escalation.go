@@ -79,15 +79,16 @@ func (e Escalation) Decisive() (WriteStep, bool) {
 	return e.Writes[len(e.Writes)-1], true
 }
 
-// decisiveWrite is the write a raise is attributed to for a report or a gate
-// check: the last write of the witness that is neither a creation nor a delete
-// that takes a loop away. A creation only builds the coalition's own object, so
-// when the witness order leaves one last, the write the raise rests on is the
-// earlier rule write that links the pre-existing object; a delete that takes a
-// loop away only gives back what the relationships grant. A witness of those
-// alone falls back to the positional last. The classifier skips them the same
-// way, but keeps looking earlier for a write that matches a category, which this
-// single step need not.
+// decisiveWrite is the write a gate check attributes a raise to: the last write of
+// the witness that is neither a step of a creation nor a delete that takes a loop
+// away. A gate check asks whether a write rule's gate lets a raise through, and a
+// creation's steps pass the creation's gates instead, so they are read past, a
+// tuple a creation writes on a pre-existing object among them. A rule write
+// before such a tuple still takes part in the raise. A delete that takes a loop
+// away only gives back what the relationships grant. A witness of those alone
+// falls back to the positional last. The classifier, unlike this, reads a tuple
+// a creation writes on an object the coalition did not make as a write a raise
+// can rest on.
 func (e Escalation) decisiveWrite() (WriteStep, bool) {
 	for i := len(e.Writes) - 1; i >= 0; i-- {
 		if e.Writes[i].Creation == nil && !e.Writes[i].Unloop {

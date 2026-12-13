@@ -340,6 +340,148 @@ func TestClassifyLinksThroughATrailingCreation(t *testing.T) {
 	}
 }
 
+// filedDocs is a document that grants view to its owner, to its viewers, a team's
+// members among them, and to the members of the folder it is filed in, and comment to
+// its owner and commenters: enough for a tuple a creation writes on a document or a
+// team to raise view in each of the ways a rule write can.
+func filedDocs(t *testing.T) *Model {
+	t.Helper()
+	team := &Type{Name: "team", Relations: []*Relation{{Name: "member", Allowed: []Allowed{{Type: "user"}}}}}
+	folder := &Type{Name: "folder", Relations: []*Relation{{Name: "member", Allowed: []Allowed{{Type: "user"}}}}}
+	doc := &Type{
+		Name: "doc",
+		Relations: []*Relation{
+			{Name: "owner", Allowed: []Allowed{{Type: "user"}}},
+			{Name: "viewer", Allowed: []Allowed{{Type: "user"}, {Type: "team", Relation: "member"}}},
+			{Name: "parent", Allowed: []Allowed{{Type: "folder"}}},
+			{Name: "commenter", Allowed: []Allowed{{Type: "user"}}},
+		},
+		Permissions: []*Permission{
+			{Name: "view", Expr: Union{Children: []Expr{Computed{Name: "owner"}, Computed{Name: "viewer"}, Arrow{Through: "parent", Target: "member"}}}},
+			{Name: "comment", Expr: Union{Children: []Expr{Computed{Name: "owner"}, Computed{Name: "commenter"}}}},
+		},
+	}
+	m, err := NewModel([]*Type{{Name: "user"}, team, folder, doc}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// A creation can write a tuple on a pre-existing object, one it is made in, and that
+// tuple can be all a raise rests on. The raise is labeled as a rule write of the same
+// tuple would be: the creator writes it, behind the gate of the object it lands on. A
+// creation whose tuples only build the object it makes is still passed over
+// (TestClassifyLinksThroughATrailingCreation).
+func TestClassifyLabelsARaiseMadeOnlyByCreations(t *testing.T) {
+	model := filedDocs(t)
+	anyone := Gate{Anyone: true}
+	commenter := Gate{Holds: "comment"}
+	owned := rel("doc:d", "owner", "user:olivia")
+
+	tests := []struct {
+		name   string
+		create *CreationRule
+		start  []Relationship
+		want   Category
+		on     Object // the object the decisive tuple is written on
+	}{
+		{
+			name: "a link to the object it makes",
+			create: &CreationRule{Creates: "folder", Gate: anyone, On: []OnSpec{{Type: "doc", Gate: anyone}}, Writes: []CreationWrite{
+				{Resource: CreatedPlaceholder, Relation: "member", Subject: CreatorPlaceholder},
+				{Resource: "doc", Relation: "parent", Subject: CreatedPlaceholder},
+			}},
+			start: []Relationship{owned},
+			want:  CategoryTransitiveGrant,
+			on:    object("doc:d"),
+		},
+		{
+			name: "its creator into a group the object grants to",
+			create: &CreationRule{Creates: "folder", Gate: anyone, On: []OnSpec{{Type: "team", Gate: anyone}}, Writes: []CreationWrite{
+				{Resource: "team", Relation: "member", Subject: CreatorPlaceholder},
+			}},
+			start: []Relationship{owned, rel("doc:d", "viewer", "team:t#member")},
+			want:  CategoryAssumableIdentity,
+			on:    object("team:t"),
+		},
+		{
+			// The permission is asked on the document the folder is made in, which is
+			// where the tuple lands; the creation's own gate is open.
+			name: "its creator in behind a permission it held",
+			create: &CreationRule{Creates: "folder", Gate: anyone, On: []OnSpec{{Type: "doc", Gate: commenter}}, Writes: []CreationWrite{
+				{Resource: "doc", Relation: "viewer", Subject: CreatorPlaceholder},
+			}},
+			start: []Relationship{owned, rel("doc:d", "commenter", "user:mallory")},
+			want:  CategorySplitGrant,
+			on:    object("doc:d"),
+		},
+		{
+			name: "its creator in behind an open gate",
+			create: &CreationRule{Creates: "folder", Gate: anyone, On: []OnSpec{{Type: "doc", Gate: anyone}}, Writes: []CreationWrite{
+				{Resource: "doc", Relation: "viewer", Subject: CreatorPlaceholder},
+			}},
+			start: []Relationship{owned},
+			want:  CategoryAttrSelfWrite,
+			on:    object("doc:d"),
+		},
+		{
+			name: "a grant its creator lacks, for the object it makes",
+			create: &CreationRule{Creates: "user", Gate: anyone, On: []OnSpec{{Type: "doc", Gate: anyone}}, Writes: []CreationWrite{
+				{Resource: "doc", Relation: "viewer", Subject: CreatedPlaceholder},
+			}},
+			start: []Relationship{owned},
+			want:  CategoryDelegationNotNarrowed,
+			on:    object("doc:d"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Creates: []*CreationRule{tt.create}}
+			cs, err := Classify(model, wm, nil, tt.start, []Object{object("user:mallory")}, Options{Now: time.Unix(0, 0)})
+			if err != nil {
+				t.Fatalf("Classify: %v", err)
+			}
+			got := categoriesOn(cs, object("doc:d"), "view")
+			if !slices.Contains(got, tt.want) {
+				t.Fatalf("categories on doc:d#view = %v, want %s among them", got, tt.want)
+			}
+			for _, c := range cs {
+				if c.Object != object("doc:d") || c.Permission != "view" || c.Category != tt.want {
+					continue
+				}
+				if dw := c.DecisiveWrite; dw.Creation != tt.create || dw.Relationship.Resource != tt.on {
+					t.Errorf("decisive write = %+v, want the tuple the creation writes on %s", dw, tt.on)
+				}
+			}
+		})
+	}
+}
+
+// A tuple a creation writes on an object another creation made, the folder it is made
+// in, is passed over as a tuple on the object it makes is: neither changes an object
+// the coalition did not make. A raise that ends with one is labeled by the link to the
+// pre-existing document alone.
+func TestClassifyPassesOverATupleOnAnObjectTheCoalitionMade(t *testing.T) {
+	wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes",
+		Writes: []*WriteRule{{Resource: "doc", Relation: "parent", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Types: []string{"folder"}}}},
+		Creates: []*CreationRule{
+			{Creates: "folder", Gate: Gate{Anyone: true}},
+			{Creates: "team", Gate: Gate{Anyone: true}, On: []OnSpec{{Type: "folder", Gate: Gate{Anyone: true}}}, Writes: []CreationWrite{
+				{Resource: "folder", Relation: "member", Subject: CreatorPlaceholder},
+			}},
+		},
+	}
+	cs, err := Classify(filedDocs(t), wm, nil, []Relationship{rel("doc:d", "owner", "user:olivia")}, []Object{object("user:mallory")}, Options{Now: time.Unix(0, 0)})
+	if err != nil {
+		t.Fatalf("Classify: %v", err)
+	}
+	got := categoriesOn(cs, object("doc:d"), "view")
+	if !slices.Equal(got, []Category{CategoryTransitiveGrant}) {
+		t.Errorf("categories on doc:d#view = %v, want only %s", got, CategoryTransitiveGrant)
+	}
+}
+
 // The categories read a written relation against what a schema names: joining
 // group#member, the relation behind a permission of that name, is joining the
 // userset the document grants to. A name a front end made up for the relation
