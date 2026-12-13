@@ -186,3 +186,24 @@ func TestARaiseWithAnotherWayUpComesBackUnderThatRule(t *testing.T) {
 		t.Errorf("with the editor rule gone, edit is still told under %q", onlyViewer["edit"])
 	}
 }
+
+// A deny an exclusion keeps is lifted by a delete, by a rewrite, or by a link to one more
+// object an all arrow under the exclusion walks, and the heading says which.
+func TestCategoryPhraseSaysHowADenyIsLifted(t *testing.T) {
+	tests := []struct {
+		name string
+		step WriteStep
+		want string
+	}{
+		{name: "a delete", step: WriteStep{Relationship: rel("doc:d", "banned", "user:mallory"), Delete: true}, want: "a deny lifted by a delete"},
+		{name: "a rewrite", step: WriteStep{Relationship: rel("doc:d", "banned", "user:mallory"), Rewrite: true}, want: "a deny lifted by a rewrite"},
+		{name: "a link", step: WriteStep{Relationship: rel("doc:d", "parent", "folder:g")}, want: "a deny lifted by a link"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := categoryPhrase(CategoryFailOpenOnAbsence, tt.step); got != tt.want {
+				t.Errorf("categoryPhrase() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

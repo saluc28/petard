@@ -9,7 +9,8 @@ type Category string
 
 const (
 	// CategoryFailOpenOnAbsence is a deny lifted by deleting the tuple that
-	// denies, a relation under an exclusion.
+	// denies, a relation under an exclusion, or by linking to an all arrow under one
+	// an object that does not hold its target.
 	CategoryFailOpenOnAbsence Category = "FAIL-OPEN-ON-ABSENCE"
 
 	// CategorySelfAssertedExemption is a conditional grant made unconditional by
@@ -165,11 +166,15 @@ func (e *engine) classifyStep(esc Escalation, step WriteStep, i int) (Category, 
 	rel := step.Relationship
 	subject := rel.Subject
 	created := createdObjects(esc.moves)
+	occ := e.pol.at(relKey{Type: rel.Resource.Type, Relation: rel.Relation})
+	onlySubtracted := occ.neg && !occ.pos
 
 	switch {
 	// A delete under E1 removes a tuple that occurs only negatively, and a rewrite
-	// puts a weaker form in its place, so either lifts a deny by exclusion.
-	case step.Delete || step.Rewrite:
+	// puts a weaker form in its place, so either lifts a deny by exclusion. So does a
+	// tuple added to a relation that occurs only negatively: only an all arrow under an
+	// exclusion lets such a write raise, by linking an object that does not hold its target.
+	case step.Delete || step.Rewrite || onlySubtracted:
 		return CategoryFailOpenOnAbsence, true, nil
 
 	case subject.ID == WildcardID:

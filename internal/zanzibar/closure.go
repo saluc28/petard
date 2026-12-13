@@ -513,7 +513,9 @@ func (m move) writesTuple() bool { return m.rel.Relation != "" && !m.del }
 // A relation is added only where it occurs positively, and deleted or rewritten in
 // a weaker form only where it occurs negatively, the two directions that raise a
 // permission; the other direction only lowers one, so it is never a move. A
-// relation that occurs in both, which E1 rules out of an exact run, offers both.
+// relation that occurs in both, which E1 rules out of an exact run, offers both, and
+// so does one an all arrow walks, on either side of an exclusion: a tuple added there
+// or deleted can turn the arrow either way.
 //
 // A loop is where that rule bends. A product can answer a check that meets a loop of
 // relationships below what they grant (Model.Walk): SpiceDB fails it, and OpenFGA denies
@@ -537,7 +539,7 @@ func (e *engine) available(checker *Checker, state *stateSet, objects []Object) 
 			continue
 		}
 		occ := e.pol.at(relKey{Type: rule.Resource, Relation: rule.Relation})
-		canAdd := writes(rule.Operations) && occ.pos
+		canAdd := writes(rule.Operations) && (occ.pos || occ.mixedAll)
 		canDelete := deletes(rule.Operations) && (occ.neg || occ.mixedAll)
 		canUnloop := deletes(rule.Operations) && !canDelete && occ.pos && !checker.model.Walk.leastFixpoint
 		// A rewrite leaves the tuple where it was in a weaker form, and an all arrow walks it

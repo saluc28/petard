@@ -89,7 +89,7 @@ written by hand with the case and the counter case of `PTD-ZAN-001` in them, and
 
 Findings
     2  PTD-ZAN-001  A relationship fixes a condition value the check was meant to supply
-    1  PTD-ZAN-002  Deleting a tuple an exclusion reads lifts the deny
+    1  PTD-ZAN-002  Changing what an exclusion subtracts lifts the deny
     2  PTD-ZAN-003  A wildcard subject grants a relation to every object of a type
     2  PTD-ZAN-004  An arrow links an object to one the coalition holds a permission on
     2  PTD-ZAN-005  Joining a group an object grants to takes on its access
@@ -139,7 +139,7 @@ fix instead. Each match names a relation, a parameter and the caveat it belongs 
   the parameter is fixed.
 
 `PTD-ZAN-002` through `PTD-ZAN-008` are the escalation findings, one per kind of decisive write a
-coalition can make: deleting a tuple an exclusion reads, writing a wildcard subject, linking an
+coalition can make: changing what an exclusion subtracts, writing a wildcard subject, linking an
 object across an arrow, joining a group, writing a grant for another, and writing itself in
 behind a gate that is a permission or none. They come under the write rule behind them, the rule
 that opens the most first, since a rule is what somebody changes. A raise with another way up comes

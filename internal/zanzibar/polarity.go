@@ -58,7 +58,8 @@ func (m MixedRelation) String() string {
 
 // polarities records, for every relation of the schema, the polarities it
 // occurs in. It is read by E1 and by the closure, which adds a relation only
-// where it occurs positively and deletes one only where it occurs negatively.
+// where it occurs positively and deletes one only where it occurs negatively, and
+// does both to one an all arrow walks.
 type polarities struct {
 	model   *Model
 	rel     map[relKey]*occurrence

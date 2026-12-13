@@ -62,6 +62,22 @@ func TestClassify(t *testing.T) {
 		}
 		return m
 	}
+	// view = viewer - parent.all(member), for FAIL-OPEN-ON-ABSENCE through a folder the
+	// viewer is no member of.
+	allFolders := func(t *testing.T) *Model {
+		t.Helper()
+		folder := &Type{Name: "folder", Relations: []*Relation{{Name: "member", Allowed: []Allowed{{Type: "user"}}}}}
+		doc := &Type{
+			Name:        "doc",
+			Relations:   []*Relation{{Name: "parent", Allowed: []Allowed{{Type: "folder"}}}, {Name: "viewer", Allowed: []Allowed{{Type: "user"}}}},
+			Permissions: []*Permission{{Name: "view", Expr: Exclusion{Base: Computed{Name: "viewer"}, Subtracted: []Expr{Arrow{Through: "parent", Target: "member", All: true}}}}},
+		}
+		m, err := NewModel([]*Type{{Name: "user"}, folder, doc}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
 
 	tests := []struct {
 		name      string
@@ -140,6 +156,16 @@ func TestClassify(t *testing.T) {
 			model:     banning(t),
 			writes:    []*WriteRule{{Resource: "doc", Relation: "banned", Operations: []Operation{Delete}, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Self: true}}},
 			start:     []Relationship{rel("doc:x", "viewer", "user:mallory"), rel("doc:x", "banned", "user:mallory")},
+			coalition: []Object{object("user:mallory")},
+			object:    object("doc:x"),
+			perm:      "view",
+			want:      CategoryFailOpenOnAbsence,
+		},
+		{
+			name:      "fail open on absence through an all arrow",
+			model:     allFolders(t),
+			writes:    []*WriteRule{{Resource: "doc", Relation: "parent", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Types: []string{"folder"}}}},
+			start:     []Relationship{rel("doc:x", "viewer", "user:mallory"), rel("doc:x", "parent", "folder:f"), rel("folder:f", "member", "user:mallory"), rel("folder:g", "member", "user:olivia")},
 			coalition: []Object{object("user:mallory")},
 			object:    object("doc:x"),
 			perm:      "view",

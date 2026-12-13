@@ -2,13 +2,15 @@ schema_version: 3
 
 id: PTD-ZAN-002
 name: delete-lifts-a-deny
-title: Deleting a tuple an exclusion reads lifts the deny
+title: Changing what an exclusion subtracts lifts the deny
 closes: >
   A relation on the subtracted side of an exclusion that no coalition can delete or rewrite in a
   weaker form keeps the deny: the exclusion holds as long as the tuple it reads stays as it is. A
   delete rule on that relation opens it, and in SpiceDB so does a touch rule that can write the
-  tuple with a caveat, since a touch puts that form in place of the one there. A relation with
-  neither closes the pattern.
+  tuple with a caveat, since a touch puts that form in place of the one there. Where that side is
+  an arrow with `all`, which holds only while every object it reaches holds the target, a create
+  rule on the relation it walks opens it too: one more object that does not hold the target makes
+  the arrow false. A relation with none of these closes the pattern.
 engine: zanzibar
 front_ends: [spicedb, openfga]
 status: verified
@@ -27,8 +29,9 @@ category:
     written `a - b` holds where `a` holds and `b` does not, so a relationship of `b` is what keeps
     the deny, and deleting it lifts the permission for whoever `a` already grants. A missing
     relationship grants nothing on its own, and an arrow with `all` over nothing holds for nobody
-    (`internal/graph/check.go:852-854` at v1.57.1), so the Zanzibar fail-open is the delete of a
-    present tuple, not a gap left by one never written.
+    (`internal/graph/check.go:852-854` at v1.57.1), so a gap fails open only once a write brings it
+    under the exclusion: the delete of a present tuple, or, where `b` is an arrow with `all`, a link
+    to one more object that does not hold the target (`internal/graph/check.go:898-943`).
 
 summary: >
   A permission excludes a relation, `access = view - banned`, so a ban keeps a viewer out. The
@@ -38,11 +41,12 @@ summary: >
   viewer deletes its own ban and `access` rises from no to yes.
 
 preconditions:
-  - capability: The coalition can delete a relationship of the subtracted relation on the object, or rewrite it in a weaker form
+  - capability: The coalition can delete a relationship of the subtracted relation on the object, rewrite it in a weaker form, or link one more object to an arrow with `all` on the subtracted side
     note: >
-      The delete rule of the write model says who may remove it, and in SpiceDB a touch rule says
-      who may write it again with a caveat. A relation no rule can delete or rewrite is fixed, and
-      the exclusion it feeds cannot be lifted by a coalition.
+      The delete rule of the write model says who may remove it, in SpiceDB a touch rule says who
+      may write it again with a caveat, and a create rule on the relation an arrow with `all` walks
+      says who may link another object to the arrow. A relation no rule can change in one of these
+      ways is fixed, and the exclusion it feeds cannot be lifted by a coalition.
 
 mechanism:
   description: >
@@ -55,7 +59,11 @@ mechanism:
     a caveat: the touch writes the relationship in place of the one there
     (`internal/datastore/memdb/readwrite.go:98-119`), so a ban written again with a context that
     makes the caveat false no longer keeps the viewer out, and one whose caveat the application
-    fills keeps it out only when the check brings what makes the caveat true.
+    fills keeps it out only when the check brings what makes the caveat true. Where the subtracted
+    side is an arrow with `all`, as in `access = view - folder.all(member)`, a create lifts it: the
+    arrow holds only where every object it reaches holds the target
+    (`internal/graph/check.go:898-943`), so linking the document to one more folder the subject is
+    not a member of makes it false, and `access` holds.
   example:
     validation: |
       schema: |-
@@ -112,42 +120,47 @@ detection:
     - relationships
   requires_note: >
     `write-model` for the finding: a delete rule on the subtracted relation says a coalition can
-    remove it. `relationships` is one of the two starting states the closure runs from, next to the
+    remove it, and a touch or a create rule what else it can write on that side. `relationships` is
+    one of the two starting states the closure runs from, next to the
     starting positions it generates from the schema, one of which puts the attacker on an object it
     is banned on.
   signals:
     - order: 1
       check: >
         A permission subtracts a relation, `a - b`, and the write model has a delete rule for the
-        subtracted relation `b`, or in SpiceDB a touch rule that can write `b` with a caveat.
+        subtracted relation `b`, or in SpiceDB a touch rule that can write `b` with a caveat, or a
+        create rule on the relation an arrow with `all` in `b` walks.
       rationale: >
         The relation on the subtracted side is the deny. A delete rule on it lets a coalition take
-        the deny away, and a touch rule lets it put in its place a form that holds for no check, or
-        only when the check brings what makes it true: the moves that lift an exclusion whose base
+        the deny away, a touch rule lets it put in its place a form that holds for no check, or only
+        when the check brings what makes it true, and a create rule under an arrow with `all` lets
+        it link an object that does not hold the target: the moves that lift an exclusion whose base
         the coalition already holds.
     - order: 2
       check: >
         From a starting state where the coalition holds the base and is on the subtracted side, the
-        closure deletes or rewrites the subtracted relation and the permission rises, with that
-        write as the decisive write.
+        closure deletes or rewrites the subtracted relation, or links one more object to the arrow,
+        and the permission rises, with that write as the decisive write.
       rationale: >
         It is the raise, read on the model the engine builds: the permission goes from no to yes on
-        the delete, and to yes or to conditional on a rewrite, as the form written holds for no
-        check or waits on one. The witness is that write, with any writes that put the base in
-        place before it.
+        the delete or the link, and to yes or to conditional on a rewrite, as the form written holds
+        for no check or waits on one. The witness is that write, with any writes that put the base
+        in place before it.
   requires_write_model: true
   requires_write_model_note: >
     For the finding. Without a delete rule naming who removes the relation, or in SpiceDB a touch
-    rule naming who writes it again, the exclusion is one no coalition can lift, and the pattern
-    says nothing. There is no candidate form: the write that lowers the tuple is the whole
-    mechanism, and who may make it is only in the write model.
+    rule naming who writes it again or a create rule naming who links one more object to an arrow
+    with `all` on that side, the exclusion is one no coalition can lift, and the pattern says
+    nothing. There is no candidate form: the write that lifts the deny is the whole mechanism, and
+    who may make it is only in the write model.
 
 graph:
   emits: finding
   emits_note: >
-    A finding when a delete rule lets a coalition remove the relation an exclusion reads, or a
-    touch rule lets it write that relation again in a weaker form. Without a write model there is
-    nothing to read, since who may write is not in the schema.
+    A finding when a delete rule lets a coalition remove the relation an exclusion reads, a touch
+    rule lets it write that relation again in a weaker form, or a create rule lets it link one more
+    object to an arrow with `all` the exclusion subtracts. Without a write model there is nothing to
+    read, since who may write is not in the schema.
   marks:
     - kind: PTD_CanEscalateTo
       properties: [patterns, permissions]
@@ -205,7 +218,12 @@ references:
     note: >
       At v1.57.1, `internal/graph/check.go:852-854`: an `all` arrow over a relation that reaches
       nothing holds for nobody, so a missing relationship does not fail open the way an empty
-      `every` does in Rego. The Zanzibar fail-open is the delete of a present tuple.
+      `every` does in Rego.
+  - title: authzed/spicedb, an arrow with all asks every object it walks
+    note: >
+      At v1.57.1, `internal/graph/check.go:898-943`: for each resource, every object the arrow
+      reaches has to hold the target, and one that does not leaves the resource out. One more object
+      linked across the arrow that does not hold the target makes the arrow false.
   - title: authzed/spicedb, a touch writes in place of the relationship there
     note: >
       At v1.57.1, `internal/datastore/memdb/schema.go:185-201` keys a relationship on its
@@ -214,7 +232,7 @@ references:
       so a touch with a caveat replaces a ban written without one.
 
 verified:
-  date: 2026-12-12
+  date: 2026-12-13
   tool_version: spicedb 1.57.1, zed 1.2.1, openfga 1.23.0
   how: >
     Over the fixture, with its write model, the engine reports a finding of `PTD-ZAN-002` on
@@ -229,6 +247,11 @@ verified:
     with a context that makes the caveat false, and `view` rises to yes, or, for a parameter the
     application fills, with no context, and `view` rises to caveated. The context is found, and
     held to zed, for a parameter of each type SpiceDB's caveats take, a list and a map among them.
+    A rule that can create the relation an arrow with `all` walks on the subtracted side is reported
+    as a deny lifted by a link: on `view = viewer - parent.all(member)`, where anyone may add a
+    parent and the viewer is a member of the one folder there, adding a folder the viewer is not a
+    member of raises `view` from no to yes, and zed v1.2.1 holds `view` false before the link and
+    true after it.
     On `fixtures/vulnerable-openfga` the engine reports the same finding, and the test suite holds
     its witnesses to OpenFGA v1.23.0: `Check` of a server in process does not allow the permission
     before the writes of the witness, and allows it after them. `TestOracle` holds the engine's
@@ -238,11 +261,12 @@ related:
   - id: PTD-OPA-002
     note: >
       The same category in Rego, where a check goes quiet because the data it reads is absent. There
-      the absence is a document never written; here it is a relationship deleted out of an exclusion.
+      the absence is a document never written; here it is a relationship deleted out of an exclusion,
+      or one missing from an object linked in under an arrow with `all` the exclusion subtracts.
   - id: PTD-OPA-005
     note: >
       The transient form of the category in Rego, an absence from the network. The Zanzibar instance
-      has only the persistent form, a relationship removed from the state.
+      has only the persistent form, a relationship absent from the state.
 
 notes:
   - >

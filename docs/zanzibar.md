@@ -77,6 +77,8 @@ For a SpiceDB schema the rest follows SpiceDB, at v1.57.1:
   (`internal/graph/check.go:179`).
 - `.all()` over a relation that reaches nothing holds for nobody
   (`internal/graph/check.go:852-854`).
+- `.all()` holds only where every object it reaches holds the target, so one more object that does
+  not makes it false (`internal/graph/check.go:898-943`).
 - A relationship whose expiration is at the time of the run or before does not count, as the SQL
   datastores read it (`internal/datastore/common/sql.go:207-211`). The in-memory datastore still
   counts one that expires at that very instant (`internal/datastore/memdb/readonly.go:572`).
@@ -175,7 +177,7 @@ how to have the product's own checker confirm it.
 | ID | What it looks for |
 |---|---|
 | `PTD-ZAN-001` | a caveat parameter the check is meant to supply, which whoever writes the relationship can set instead |
-| `PTD-ZAN-002` | a deny an exclusion keeps, lifted by deleting the tuple it subtracts or, in SpiceDB, by a touch that writes it again in a weaker form |
+| `PTD-ZAN-002` | a deny an exclusion keeps, lifted by deleting the tuple it subtracts or, in SpiceDB, by a touch that writes it again in a weaker form or a link that makes an `.all()` it subtracts false |
 | `PTD-ZAN-003` | a relation granted to every object of a type at once, through a wildcard subject |
 | `PTD-ZAN-004` | an object linked across an arrow to one the coalition holds a permission on |
 | `PTD-ZAN-005` | a group an object grants to, a userset or an object it reads, which the coalition can join |
@@ -205,8 +207,8 @@ can a coalition, writing only what the write model allows, raise a permission it
 object that was there before it started. The engine runs a closure from the starting states, the
 relationships of the validation file or the store file and the positions generated from the schema, and labels each
 escalation it finds by its decisive write, the write after which the permission rises (section 7.1
-of the definitions): a delete or a rewrite under an exclusion, a wildcard subject, an arrow link to
-a controlled object, a userset join, a grant written for another, and a self-write behind a
+of the definitions): a delete, a rewrite or a link under an exclusion, a wildcard subject, an arrow
+link to a controlled object, a userset join, a grant written for another, and a self-write behind a
 permission or an open gate. They rest on the write model and are reported only with one, since who
 writes a relation is not in the schema. The report puts them under the write rule behind their
 decisive write, the rule that opens the most first, since a rule is what somebody changes. A raise

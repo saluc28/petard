@@ -105,6 +105,8 @@
   and OpenFGA alike.
 - `PTD-ZAN-001` is titled "A relationship fixes a condition value the check was meant to supply",
   so that it reads for a SpiceDB caveat and for an OpenFGA condition.
+- `PTD-ZAN-002` is titled "Changing what an exclusion subtracts lifts the deny", since a delete, a
+  touch and, under an `.all()` arrow, a link can each lift it.
 - `petard analyze` proposes safe gates, and `-questions` writes the write-model skeleton, for a
   SpiceDB schema with no write model and no validation file. The gates rest on the positions
   generated from the schema, so pointing petard at a schema alone yields the skeleton to confirm,
@@ -211,6 +213,16 @@
   false, and the permission rises, or with a parameter left to the application, and it rises to
   conditional. It is reported as `PTD-ZAN-002`, a deny lifted by a rewrite, with a proof that
   `zed validate` passes.
+- A deny on a SpiceDB schema whose exclusion subtracts an `.all()` arrow was taken for one no
+  coalition can lift where a rule could only add to the relation the arrow walks. `.all()` holds
+  only while every object it reaches holds the target, so one more object that does not lifts the
+  deny: `view = viewer - parent.all(member)` keeps out a member of every folder of a document, and
+  filing the document in a folder the viewer is not a member of lets the viewer in. It is reported
+  as `PTD-ZAN-002`, a deny lifted by a link.
+- A raise on a SpiceDB schema could be hidden by a creation that links the object it makes across
+  an `.all()` arrow. A new object that does not hold the target makes the arrow false, so such a
+  creation can lower a permission, and the run took it for one that only raises. It is now weighed
+  as one that can lower a permission, and the raise another write reaches is reported.
 
 ## [0.6.0] - 2026-10-23
 

@@ -369,10 +369,15 @@ func writtenForm(r Relationship) string {
 func categoryPhrase(c Category, decisive WriteStep) string {
 	switch c {
 	case CategoryFailOpenOnAbsence:
-		if decisive.Rewrite {
+		switch {
+		case decisive.Rewrite:
 			return "a deny lifted by a rewrite"
+		case decisive.Delete:
+			return "a deny lifted by a delete"
 		}
-		return "a deny lifted by a delete"
+		// A tuple added lifts a deny only by linking to an all arrow under the exclusion
+		// an object that does not hold its target (classifyStep).
+		return "a deny lifted by a link"
 	case CategoryGlobalSwitch:
 		return "a grant to every subject at once"
 	case CategoryTransitiveGrant:

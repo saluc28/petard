@@ -25,15 +25,15 @@ type creationMode struct {
 	merged bool
 
 	// copies is how many objects the rule is kept at. It is one while E2 holds,
-	// and DefaultCreatedCopies when the rule writes a tuple that occurs
-	// negatively, where one copy could hide how two of them interact.
+	// and DefaultCreatedCopies when the rule writes a tuple that can lower a
+	// permission (negativeWrite), where one copy could hide how two of them interact.
 	copies int
 }
 
 // e2plan decides, per creation rule, how to materialize it, and collects the
 // failures of E2. A rule whose created type can nest inside itself, directly or
-// through other rules, is recursive and merged; a rule that writes a tuple of a
-// relation that occurs negatively keeps k copies.
+// through other rules, is recursive and merged; a rule that writes a tuple that
+// can lower a permission (negativeWrite) keeps k copies.
 func e2plan(model *Model, wm *WriteModel, pol *polarities, copies int) ([]creationMode, []E2Failure) {
 	modes := make([]creationMode, len(wm.Creates))
 	cyclic := cyclicCreatedTypes(wm)
@@ -46,18 +46,18 @@ func e2plan(model *Model, wm *WriteModel, pol *polarities, copies int) ([]creati
 		}
 		if rel := negativeWrite(rule, pol); rel != "" {
 			modes[i].copies = copies
-			failures = append(failures, E2Failure{Creates: rule.Creates, Reason: "writes the negative relation " + rel})
+			failures = append(failures, E2Failure{Creates: rule.Creates, Reason: "writes " + rel})
 		}
 	}
 	return modes, failures
 }
 
 // CheckE2 reports whether exactness condition E2 holds: creation rules are not
-// recursive and every tuple a creation writes occurs only positively. When it
-// fails the returned failures name the rules and why, so the bound is never
-// silent (section 5.3 of the definitions). Under E2 one object per rule and per
-// choice of its On objects is exact, because positive Datalog is preserved
-// under the homomorphism that maps many such objects onto one.
+// recursive and every tuple a creation writes occurs only positively, where no all
+// arrow walks it. When it fails the returned failures name the rules and why, so
+// the bound is never silent (section 5.3 of the definitions). Under E2 one object
+// per rule and per choice of its On objects is exact, because positive Datalog is
+// preserved under the homomorphism that maps many such objects onto one.
 func CheckE2(model *Model, wm *WriteModel) (bool, []E2Failure) {
 	_, failures := e2plan(model, wm, analyzePolarities(model, wm), DefaultCreatedCopies)
 	return len(failures) == 0, failures
@@ -78,8 +78,8 @@ func recursive(rule *CreationRule, cyclic map[string]bool) bool {
 	return false
 }
 
-// hasNegativeCreation reports whether a creation rule writes a tuple of a
-// relation that occurs negatively. That is the E2 failure that lets a creation
+// hasNegativeCreation reports whether a creation rule writes a tuple that can
+// lower a permission (negativeWrite). That is the E2 failure that lets a creation
 // lower a permission, so no single state dominates and saturation is not the
 // greatest element. It is the `negative` of splitE2 read off the polarities the
 // engine already built, for a caller that has an engine in hand.
@@ -92,17 +92,21 @@ func (e *engine) hasNegativeCreation() bool {
 	return false
 }
 
-// negativeWrite returns a relation the creation writes that occurs negatively,
-// or empty when every tuple it writes occurs only positively. A negative write
-// can lower a permission, so the creation is no longer a one-way move.
+// negativeWrite names a relation the creation writes where a tuple added can lower a
+// permission, or is empty when every tuple it writes only raises. Such a relation occurs
+// negatively, or an all arrow walks it, where one more tuple can make the arrow false.
+// A negative write can lower a permission, so the creation is no longer a one-way move.
 func negativeWrite(rule *CreationRule, pol *polarities) string {
 	for _, w := range rule.Writes {
 		typ := writeResourceType(rule, w)
 		if typ == "" {
 			continue
 		}
-		if pol.at(relKey{Type: typ, Relation: w.Relation}).neg {
-			return typ + "#" + w.Relation
+		switch o := pol.at(relKey{Type: typ, Relation: w.Relation}); {
+		case o.neg:
+			return "the negative relation " + typ + "#" + w.Relation
+		case o.mixedAll:
+			return "the relation " + typ + "#" + w.Relation + ", walked by an all arrow"
 		}
 	}
 	return ""

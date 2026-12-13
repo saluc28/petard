@@ -465,6 +465,46 @@ func TestATouchRewritesABanItCanWeaken(t *testing.T) {
 	}
 }
 
+// A relation an all arrow walks is mixed whichever side of an exclusion the arrow stands
+// on: a tuple added to it can make the arrow false as well as true. view subtracts the
+// folders that all hold the viewer as a member; the attacker is a member of the one
+// parent, so view is denied, and adding a parent it is no member of makes the arrow false
+// and view rises in one write.
+func TestAnAddToARelationAnAllArrowWalksCanRaise(t *testing.T) {
+	folder := &Type{Name: "folder", Relations: []*Relation{{Name: "member", Allowed: []Allowed{{Type: "user"}}}}}
+	doc := &Type{
+		Name: "doc",
+		Relations: []*Relation{
+			{Name: "parent", Allowed: []Allowed{{Type: "folder"}}},
+			{Name: "viewer", Allowed: []Allowed{{Type: "user"}}},
+		},
+		Permissions: []*Permission{{Name: "view", Expr: Exclusion{
+			Base:       Computed{Name: "viewer"},
+			Subtracted: []Expr{Arrow{Through: "parent", Target: "member", All: true}},
+		}}},
+	}
+	model, err := NewModel([]*Type{{Name: "user"}, folder, doc}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := []Relationship{
+		rel("doc:d", "viewer", "user:attacker"),
+		rel("doc:d", "parent", "folder:f"),
+		rel("folder:f", "member", "user:attacker"),
+		rel("folder:g", "member", "user:alice"),
+	}
+	wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: []*WriteRule{
+		{Resource: "doc", Relation: "parent", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Any: true}},
+	}}
+	escalations, err := Escalations(model, wm, nil, start, []Object{object("user:attacker")}, Options{Now: time.Unix(0, 0)})
+	if err != nil {
+		t.Fatalf("Escalations: %v", err)
+	}
+	if len(escalations) != 1 || escalations[0].Permission != "view" || len(escalations[0].Writes) != 1 || escalations[0].Writes[0].Relationship != rel("doc:d", "parent", "folder:g") {
+		t.Errorf("escalations = %+v, want view raised by adding doc:d#parent@folder:g", escalations)
+	}
+}
+
 // A deny by exclusion is lifted by deleting the tuple that denies. Mallory is a
 // viewer but banned, so view does not hold; a delete rule on banned lets the
 // coalition remove its own ban, and view rises. banned occurs only negatively

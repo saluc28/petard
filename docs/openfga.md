@@ -110,7 +110,7 @@ other fixtures.
 
 Findings
     2  PTD-ZAN-001  A relationship fixes a condition value the check was meant to supply
-    1  PTD-ZAN-002  Deleting a tuple an exclusion reads lifts the deny
+    1  PTD-ZAN-002  Changing what an exclusion subtracts lifts the deny
     3  PTD-ZAN-003  A wildcard subject grants a relation to every object of a type
     2  PTD-ZAN-004  An arrow links an object to one the coalition holds a permission on
     3  PTD-ZAN-005  Joining a group an object grants to takes on its access
