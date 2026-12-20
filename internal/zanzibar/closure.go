@@ -843,6 +843,13 @@ func (e *engine) subjectGateHolds(checker *Checker, gate Gate, subject Subject, 
 	if subject.ID == WildcardID {
 		return false, nil
 	}
+	// A rule can name subjects of several types, and the permission may be one only
+	// some of them declare: a team that can be managed beside a user that cannot. On
+	// an object whose type does not declare it nobody holds it, so the gate does not
+	// let the rule name that subject; asking would fail the check and the search.
+	if t := e.model.Type(subject.Type); t == nil || !t.Declares(gate.HoldsOnSubject) {
+		return false, nil
+	}
 	level, err := e.coalitionLevel(checker, subject.Object, gate.HoldsOnSubject, objects)
 	if err != nil {
 		return false, err

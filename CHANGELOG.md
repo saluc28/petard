@@ -240,6 +240,15 @@
   views the document, though no tuple is written. It is reported as `PTD-ZAN-005` under the
   creation, `anyone may create agent`, with the heading "a grant to every agent the coalition can
   create". `petard export` draws it as well. A creation marked `intended` is not reported.
+- A write model that names what the schema does not declare was read as if the name were not there,
+  with no word of it. A rule for a type or a relation the schema lacks wrote nothing, a subject,
+  wildcard or caveat the relation does not admit was dropped, and a gate that asks a permission the
+  type lacks failed each search that asked it, losing what that search found. A run could report
+  `Findings: nothing` without weighing the write model, as for a rule on `tenant` where the schema's
+  type is `acme/tenant`. `petard analyze`, `petard export` and `petard why` now stop on such a write
+  model and report each rule with the name the schema lacks, and the name it most likely meant or
+  the names there are. They stop the same way on a creation that writes an object other than
+  `{created}`, `{creator}` or a type of its `on`, which wrote nothing.
 
 ## [0.6.0] - 2026-10-23
 

@@ -158,6 +158,28 @@ func TestEscalationsSubjectGate(t *testing.T) {
 	if _, ok := findEscalation(escs, target, "use", decisive); ok {
 		t.Errorf("escalation found though the attacker cannot edit g1; got %+v", escs)
 	}
+
+	// Of several types: a rule that may name any subject the relation admits, users and
+	// groups, asks can_edit of each, and a user has no such permission. On a user the gate
+	// holds for nobody, so the rule writes the group alone, and the search goes on rather
+	// than failing on a check the user type cannot answer.
+	anySubject := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Writes: []*WriteRule{
+		{Resource: "thing", Relation: "admin", Operations: []Operation{Create}, Gate: Gate{HoldsOnSubject: "can_edit"}, Subject: SubjectSpec{Any: true}},
+	}}
+	escs, err = Escalations(model, anySubject, nil, held, []Object{attacker}, Options{Now: time.Unix(0, 0)})
+	if err != nil {
+		t.Fatalf("Escalations (any subject): %v", err)
+	}
+	if _, ok := findEscalation(escs, target, "use", decisive); !ok {
+		t.Errorf("no escalation on thing:t1#use by writing admin@grp:g1#member for any subject; got %+v", escs)
+	}
+	for _, e := range escs {
+		for _, w := range e.Writes {
+			if w.Relationship.Subject.Type == "user" {
+				t.Errorf("the rule wrote %s, a user no gate on the subject can let through", w.Relationship)
+			}
+		}
+	}
 }
 
 // The subject gate applies to a delete too: lifting a deny by deleting a tuple

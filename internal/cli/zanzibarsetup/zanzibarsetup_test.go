@@ -283,6 +283,36 @@ func TestAnalysesChoosesWhatEachSchemaIsRunWith(t *testing.T) {
 	})
 }
 
+// A write model that names what the schema beside it does not declare stops the run,
+// with the write model, the schema and each name it lacks: a rule on a type the schema
+// does not have would otherwise write nothing, and the run would report nothing.
+func TestLoadRefusesAWriteModelThatNamesWhatTheSchemaLacks(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "schema.zed", "definition acme/user {}\n\n"+
+		"definition acme/document {\n"+
+		"\trelation viewer: acme/user\n"+
+		"\tpermission view = viewer\n"+
+		"}\n")
+	writeFile(t, dir, "writes.yaml", "schema_version: 1\n"+
+		"model: relationship-writes\n"+
+		"writes:\n"+
+		"  - resource: document\n"+
+		"    relation: viewer\n"+
+		"    operations: [create]\n"+
+		"    gate: anyone\n"+
+		"    subject: self\n")
+
+	_, err := Load(context.Background(), []string{dir}, "")
+	if err == nil {
+		t.Fatal("Load accepted a write model whose rule names a type the schema does not have")
+	}
+	for _, want := range []string{"writes.yaml", "schema.zed", `the rule for document#viewer: the schema has no type "document"; did you mean acme/document?`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("Load() = %v, want it to name %q", err, want)
+		}
+	}
+}
+
 // The write-model flag feeds both engines, told apart by the kind the file
 // declares: a relationship-writes model is the Zanzibar engine's and is kept
 // from the policy loader, a write-paths model is the policy engine's.

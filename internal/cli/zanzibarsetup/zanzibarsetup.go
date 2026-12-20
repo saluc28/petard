@@ -10,6 +10,7 @@ package zanzibarsetup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -222,6 +223,9 @@ func Load(ctx context.Context, paths []string, writeModelPath string) (Found, er
 			return Found{}, err
 		}
 	}
+	if err := checkNames(files, writeModels); err != nil {
+		return Found{}, err
+	}
 
 	return Found{
 		Files:            files,
@@ -325,6 +329,32 @@ func discoverWriteModels(files []*File) (map[string]*zanzibar.WriteModel, error)
 		}
 	}
 	return models, nil
+}
+
+// checkNames holds each schema to the write model it is read with: every type, relation,
+// permission and caveat a rule names has to be one the schema declares
+// (zanzibar.WriteModel.Unresolved). A rule that names what the schema lacks writes
+// nothing, and a gate that asks what it lacks fails each search that asks it, so the run
+// would report less than the write model says, or nothing, with no word of why. A schema
+// is held once however many files read it.
+func checkNames(files []*File, models map[string]*zanzibar.WriteModel) error {
+	var problems []string
+	held := map[string]bool{}
+	for _, f := range files {
+		wm := models[path.Dir(f.SchemaPath)]
+		if wm == nil || f.Model == nil || held[f.SchemaPath] {
+			continue
+		}
+		held[f.SchemaPath] = true
+		if unresolved := wm.Unresolved(f.Model); len(unresolved) > 0 {
+			problems = append(problems, fmt.Sprintf("the write model %s names what %s does not declare:\n  %s",
+				wm.Path, f.SchemaPath, strings.Join(unresolved, "\n  ")))
+		}
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "\n"))
+	}
+	return nil
 }
 
 // discoverIdentities reads an identity map from the directory of each schema the

@@ -314,8 +314,9 @@ or `anyone`. A gate written `holds_on_subject` is held instead on the object the
 names, the shape of a system where editing a group is what lets one grant the group a right: the
 grant lands on the resource with the group's members as the subject, so the right that authorizes it
 sits on the group, not on the resource. The engine asks such a gate of each subject a write would
-name, and what it finds is a coalition that edits a group it belongs to writing the group a right it
-never held.
+name. A subject whose type does not declare the permission holds none of it, so the write does not
+name that subject. What it finds is a coalition that edits a group it belongs to writing the group a
+right it never held.
 
 `petard export` reads the schemas the same way, and draws the escalations it finds as a BloodHound
 OpenGraph.
@@ -416,14 +417,23 @@ creates:
 ```
 
 A `creates` entry holds `creates`, a `gate`, an optional `on` (the objects it is made in, each
-with its own gate), `writes`, the tuples it writes, where `{created}` stands for the object just
-made and `{creator}` for the coalition that made it, and `via`, `note`, `intended` and `evidence`,
-as a write rule does. A tuple it writes on an object it is made in is weighed as a write rule's
+with its own gate), `writes`, the tuples it writes, and `via`, `note`, `intended` and `evidence`,
+as a write rule does. The resource and the subject of each tuple it writes are `{created}` (the
+object just made), `{creator}` (the coalition that made it) or a type of its `on` (the object of that
+type it is made in). A tuple it writes on an object it is made in is weighed as a write rule's
 write of it would be, by the creator and behind the gate of that `on` entry, so a raise can rest on
 a creation alone. So can the new object itself. It is one of the objects a wildcard of its type
 stands for, so where the relationships hold `doc:d#viewer@agent:*`, the agent a coalition creates
 holds the view of the document, though no tuple names it. That raise is reported as `PTD-ZAN-005`
 under the creation, unless the creation is marked `intended`.
+
+Every name a write model uses has to be one the schema declares: the types, relations and
+permissions its rules and creations name, and the subject forms, wildcard and caveats a rule
+writes, which the relation has to admit, with the parameters of those caveats. A run with a write
+model that names anything else stops before it analyzes, and reports each rule with the name the
+schema lacks and the name it most likely meant, or the names there are. Otherwise a rule for
+`tenant` on a schema whose type is `acme/tenant` would write nothing, and the run would find nothing
+without saying why.
 
 ## Evidence in the source
 
