@@ -74,6 +74,9 @@ func schemaSkeleton(groups []schemaProposals, sites []evidence.Site) (string, in
 			entries++
 			if len(p.Safe) == 0 {
 				switch {
+				case p.Unweighed > 0:
+					fmt.Fprintf(&b, "  # %s#%s was not weighed in full, past the limit of the work the proposals may take.\n", p.Type, p.Relation)
+					fmt.Fprintf(&b, "  # Choose its gate by hand, or rerun once more relations have a rule.\n")
 				case len(p.Unsafe) > 0:
 					fmt.Fprintf(&b, "  # %s#%s has no safe gate: every permission on %s lets a coalition escalate.\n", p.Type, p.Relation, p.Type)
 					fmt.Fprintf(&b, "  # Leave it out, or gate it on a service no end user can drive.\n")

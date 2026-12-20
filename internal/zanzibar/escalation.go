@@ -128,10 +128,10 @@ func Escalations(model *Model, wm *WriteModel, caveats CaveatEvaluator, start []
 // every target, the behavior Escalations keeps for its callers.
 func escalationsScoped(model *Model, wm *WriteModel, caveats CaveatEvaluator, start []Relationship, coalition []Object, scope map[permRef]bool, opts Options) ([]Escalation, error) {
 	// The proposal pass counts each scoped search against its budget, whether the
-	// search saturates or walks, so the budget bounds the pass by the one measure
-	// both paths share. The findings path sets no budget and is not counted.
+	// search saturates or walks, and a walk counts the states it weighs as well
+	// (witnesses). The findings path sets no budget and is not counted.
 	if opts.budget != nil {
-		opts.budget.Add(-1)
+		opts.budget.searches.Add(-1)
 	}
 	e := newEngine(model, wm, caveats, start, coalition, opts)
 
@@ -308,6 +308,15 @@ func (e *engine) witnesses(raised map[string]target, before map[string]Level, bo
 		queue = queue[1:]
 		if e.opts.work != nil {
 			*e.opts.work -= len(cur.state.order)
+		}
+		if e.opts.budget != nil {
+			// The proposal pass gives its searches one budget, and once it is spent the
+			// pass stops and counts what it left unweighed. A walk under way stops with
+			// it, and what it found so far holds.
+			if e.opts.budget.spent() {
+				break
+			}
+			e.opts.budget.states.Add(-1)
 		}
 		checker := NewChecker(e.model, cur.state.list(), e.caveats, e.opts.now())
 

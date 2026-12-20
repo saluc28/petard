@@ -603,9 +603,22 @@ func TestLimitsSayWhatStoppedShort(t *testing.T) {
 	if got := (Limits{SearchesStopped: 2}).Lines(); !strings.HasPrefix(got[0], "2 searches ") {
 		t.Errorf("Lines = %v", got)
 	}
+	// What the proposals left out is said on one line, whichever of the two parts there is.
+	for _, tt := range []struct {
+		limits Limits
+		want   string
+	}{
+		{limits: Limits{GatesLeftOut: 3}, want: "3 gates not weighed, past the limit of the work the proposals may take"},
+		{limits: Limits{ProposalsLeftOut: 2}, want: "2 safe gates not held against the others, past the limit"},
+		{limits: Limits{GatesLeftOut: 1, ProposalsLeftOut: 1}, want: "1 gate not weighed and 1 safe gate not held against the others, past the limit"},
+	} {
+		if got := tt.limits.Lines(); len(got) != 1 || !strings.HasPrefix(got[0], tt.want) {
+			t.Errorf("Lines of %+v = %v, want one line that starts %q", tt.limits, got, tt.want)
+		}
+	}
 	total := Limits{SearchesStopped: 1}
-	total.Add(Limits{SearchesStopped: 2, SubjectsLeftOut: 4, HoldingsLeftOut: 5, SupposedLeftOut: 7, StartsLeftOut: 6})
-	if total != (Limits{SearchesStopped: 3, SubjectsLeftOut: 4, HoldingsLeftOut: 5, SupposedLeftOut: 7, StartsLeftOut: 6}) {
+	total.Add(Limits{SearchesStopped: 2, SubjectsLeftOut: 4, HoldingsLeftOut: 5, SupposedLeftOut: 7, StartsLeftOut: 6, GatesLeftOut: 8, ProposalsLeftOut: 9})
+	if total != (Limits{SearchesStopped: 3, SubjectsLeftOut: 4, HoldingsLeftOut: 5, SupposedLeftOut: 7, StartsLeftOut: 6, GatesLeftOut: 8, ProposalsLeftOut: 9}) {
 		t.Errorf("Add = %+v", total)
 	}
 }

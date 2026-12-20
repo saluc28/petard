@@ -192,6 +192,12 @@ since that answer decides the most; two that raise as many keep the order of the
 is read off the schema: the permissions that read the relation at all, whether or not a coalition
 can get there.
 
+The proposals take a bounded amount of work. On a large schema, or on one where a write can lower a
+permission, the run can stop before it has weighed every gate. It then marks each relation it did
+not weigh in full, and says how many gates it did not weigh and how many gates shown safe it did not
+hold against the others. The findings are not part of that work, and `-quiet` leaves the proposals
+out.
+
 `-questions <file>` writes the proposal out as a `relationship-writes` write model, one entry per
 relation without a rule in the same order, gated by a safe permission, with what it can raise
 above it and the subject and the `via` to fill in. With `-code` as well, the skeleton lists the

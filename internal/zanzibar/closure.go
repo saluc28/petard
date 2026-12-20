@@ -6,7 +6,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
@@ -60,10 +59,11 @@ type Options struct {
 	// goroutines; a caller whose searches run in parallel uses budget instead.
 	work *int
 
-	// budget is work for a caller whose searches run across goroutines, the
-	// proposal pass among them: it goes down atomically by the tuples of each
-	// state weighed, so the one limit holds over searches running at once.
-	budget *atomic.Int64
+	// budget is the work a caller whose searches run across goroutines may spend,
+	// the proposal pass among them: a search, and each state a bounded walk weighs,
+	// go down from it atomically, so the one limit holds over searches running at
+	// once.
+	budget *workBudget
 
 	// taken are the objects a sample names, whose names nothing the analysis supposes
 	// may use.

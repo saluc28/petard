@@ -31,6 +31,12 @@ type GateProposal struct {
 	// that raises nothing is safe to write, one that raises something escalates
 	// with no local permission to gate it.
 	Raises []string
+
+	// Unweighed counts the permissions of the type the pass did not weigh as a gate
+	// for the relation, once it spent its work budget. Safe and Unsafe are then not
+	// the whole answer: a permission left out may be safe or not, so finding no safe
+	// gate among those weighed does not mean the relation has none.
+	Unweighed int
 }
 
 // UnsafeGate is a permission that is not a safe gate for a relation, with an
@@ -42,12 +48,41 @@ type UnsafeGate struct {
 
 // maxProposalSearches is how many scoped searches the proposal pass may run
 // before it stops and reports the gates it had not weighed. A search is the unit
-// both the saturation and the bounded walk share, so counting searches bounds
-// the pass by what it actually does; a large model has far more relations,
-// permissions and positions than this, and the reachability the pass decides is
-// PSPACE-complete, so without a bound it could run without end. The findings do
-// not pass through this pass and are always reported in full.
+// both the saturation and the bounded walk share; a large model has far more
+// relations, permissions and positions than this, and the reachability the pass
+// decides is PSPACE-complete, so without a bound it could run without end. The
+// findings do not pass through this pass and are always reported in full.
 const maxProposalSearches = 30000
+
+// maxProposalStates is how many states the bounded walks of the proposal pass may
+// weigh in all. A search that saturates costs little, and maxProposalSearches bounds
+// those; a walk, on a model where a write can lower a permission, weighs up to
+// maxSearchStates states, each a round of checks, so the searches alone let the walks
+// weigh millions of states, even on a small schema such as a role binding whose
+// permissions intersect the role with the subject. The bound sits well above what the
+// largest models measured weigh when the pass finishes, under a million states.
+const maxProposalStates = 2_000_000
+
+// workBudget is what the proposal pass may spend, shared by the workers that weigh
+// the relations at once: searches, and the states its bounded walks weigh. Both go
+// down atomically, and the pass stops when either runs out.
+type workBudget struct {
+	searches atomic.Int64
+	states   atomic.Int64
+}
+
+// newWorkBudget is a budget of so many searches and states.
+func newWorkBudget(searches, states int64) *workBudget {
+	b := &workBudget{}
+	b.searches.Store(searches)
+	b.states.Store(states)
+	return b
+}
+
+// spent reports whether the budget has run out of searches or of states.
+func (b *workBudget) spent() bool {
+	return b.searches.Load() <= 0 || b.states.Load() <= 0
+}
 
 // SafeGates computes, for every relation the write model leaves without a rule,
 // which permissions on its type are safe gates to write it. A permission W is a
@@ -61,9 +96,10 @@ const maxProposalSearches = 30000
 // count against the gate. A relation whose every permission is unsafe has no safe
 // gate, and the run says so rather than proposing one.
 //
-// The returned Limits says whether the combined check spent its work budget
-// before holding every gate against the others, so a caller can tell a gate
-// shown safe because nothing raised it from one whose company check did not run.
+// The returned Limits says whether the pass spent its work budget: the gates it
+// did not weigh, each counted on its proposal's Unweighed, and the safe gates it
+// did not hold against the others, so a caller can tell a gate shown safe because
+// nothing raised it from one whose company check did not run.
 func SafeGates(model *Model, wm *WriteModel, caveats CaveatEvaluator, opts Options) ([]GateProposal, Limits, error) {
 	// Each gate check need only weigh the permissions a write to the relation
 	// under it could reach; the rest cannot change and would read the same every
@@ -101,17 +137,16 @@ func safeGates(model *Model, wm *WriteModel, caveats CaveatEvaluator, rc reach, 
 		}
 	}
 
-	// The whole pass shares one work budget. The per-relation checks run across
-	// goroutines, so it goes down atomically; the combined check below spends from
-	// the same counter, sequentially. When it runs out, the gates not yet weighed
-	// are left unverified and counted, so the pass terminates on a large model
-	// rather than running without end (the reachability it decides is
-	// PSPACE-complete). Each search is also capped at maxSearchStates, so a single
-	// one terminates.
+	// The whole pass shares one work budget, of searches and of the states the walks
+	// weigh. The per-relation checks run across goroutines, so it goes down
+	// atomically; the combined check below spends from the same budget,
+	// sequentially. When it runs out, the gates not yet weighed are left unverified
+	// and counted, so the pass terminates on a large model rather than running
+	// without end (the reachability it decides is PSPACE-complete). Each search is
+	// also capped at maxSearchStates, so a single one terminates.
 	budget := opts.budget
 	if budget == nil {
-		budget = &atomic.Int64{}
-		budget.Store(int64(maxProposalSearches))
+		budget = newWorkBudget(maxProposalSearches, maxProposalStates)
 	}
 
 	phaseOpts := opts
@@ -122,25 +157,23 @@ func safeGates(model *Model, wm *WriteModel, caveats CaveatEvaluator, rc reach, 
 
 	var limits Limits
 	proposals := make([]GateProposal, len(jobs))
-	skipped := make([]int, len(jobs))
 	g := new(errgroup.Group)
 	g.SetLimit(runtime.GOMAXPROCS(0))
 	for i, jb := range jobs {
 		g.Go(func() error {
-			proposal, left, err := relationGates(model, wm, caveats, jb.t, jb.r, byGate, rc, phaseOpts)
+			proposal, err := relationGates(model, wm, caveats, jb.t, jb.r, byGate, rc, phaseOpts)
 			if err != nil {
 				return err
 			}
 			proposals[i] = proposal
-			skipped[i] = left
 			return nil
 		})
 	}
 	if err := g.Wait(); err != nil {
 		return nil, Limits{}, err
 	}
-	for _, left := range skipped {
-		limits.ProposalsLeftOut += left
+	for _, p := range proposals {
+		limits.GatesLeftOut += p.Unweighed
 	}
 
 	ctOpts := opts
@@ -160,19 +193,20 @@ func safeGates(model *Model, wm *WriteModel, caveats CaveatEvaluator, rc reach, 
 // relationGates weighs each permission of a type as a gate for writing one of
 // its relations, and returns which are safe and which a coalition could
 // escalate through. It reads only shared inputs it does not change, so one call
-// is independent of the next and they can run on separate workers.
-// relationGates returns the proposal and, when the work budget ran out partway,
-// the count of permissions it did not weigh for this relation. Those are left
-// neither safe nor unsafe, so the run can report that the pass did not finish.
-func relationGates(model *Model, wm *WriteModel, caveats CaveatEvaluator, t *Type, r *Relation, byGate map[gateKey][]StartingPosition, rc reach, opts Options) (GateProposal, int, error) {
+// is independent of the next and they can run on separate workers. When the work
+// budget runs out partway, the permissions it did not weigh are counted in the
+// proposal's Unweighed and left neither safe nor unsafe, so the run can report
+// that the pass did not finish.
+func relationGates(model *Model, wm *WriteModel, caveats CaveatEvaluator, t *Type, r *Relation, byGate map[gateKey][]StartingPosition, rc reach, opts Options) (GateProposal, error) {
 	proposal := GateProposal{Type: t.Name, Relation: r.Name, Raises: raisesList(rc.index, t.Name, r.Name)}
 	for i, p := range t.Permissions {
 		if budgetSpent(opts) {
-			return proposal, len(t.Permissions) - i, nil
+			proposal.Unweighed = len(t.Permissions) - i
+			return proposal, nil
 		}
 		esc, unsafe, err := gateEscalates(model, wm, caveats, t.Name, r, p.Name, byGate, rc, opts)
 		if err != nil {
-			return GateProposal{}, 0, err
+			return GateProposal{}, err
 		}
 		if unsafe {
 			// A raise found is reliable whether or not the budget then ran out: it
@@ -183,11 +217,12 @@ func relationGates(model *Model, wm *WriteModel, caveats CaveatEvaluator, t *Typ
 		if budgetSpent(opts) {
 			// gateEscalates stopped at the budget without a raise, so "safe" for p
 			// is not reliable: leave p and the rest of this relation unweighed.
-			return proposal, len(t.Permissions) - i, nil
+			proposal.Unweighed = len(t.Permissions) - i
+			return proposal, nil
 		}
 		proposal.Safe = append(proposal.Safe, p.Name)
 	}
-	return proposal, 0, nil
+	return proposal, nil
 }
 
 // raisesList is the permissions writing a relation could raise, as sorted
@@ -300,7 +335,7 @@ func checkTogether(model *Model, wm *WriteModel, caveats CaveatEvaluator, propos
 // budgetSpent reports whether the proposal pass has spent its shared work budget,
 // so the combined check stops rather than running without end on a large model.
 func budgetSpent(opts Options) bool {
-	return opts.budget != nil && opts.budget.Load() <= 0
+	return opts.budget != nil && opts.budget.spent()
 }
 
 // unverifiedSafe counts the safe gates the combined check had not yet held

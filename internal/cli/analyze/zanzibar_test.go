@@ -381,6 +381,26 @@ func TestRunProposalMessagesByReachability(t *testing.T) {
 	}
 }
 
+// A relation the proposals did not weigh in full, past their work limit, has no verdict:
+// a permission left out may be a safe gate, so neither the report nor the skeleton says
+// that every permission lets a coalition escalate, or that the type has none to gate on.
+func TestARelationNotWeighedInFullHasNoVerdict(t *testing.T) {
+	groups := []schemaProposals{{schema: "schema.zed", proposals: []zanzibar.GateProposal{
+		{Type: "doc", Relation: "viewer", Unsafe: []zanzibar.UnsafeGate{{Permission: "view"}}, Raises: []string{"doc#view"}, Unweighed: 2},
+		{Type: "doc", Relation: "owner", Raises: []string{"doc#edit"}, Unweighed: 3},
+	}}}
+
+	var out bytes.Buffer
+	printProposals(&out, groups, render.Style{})
+	report := out.String()
+	skeleton, _ := schemaSkeleton(groups, nil)
+	for _, text := range []string{report, skeleton} {
+		if strings.Count(text, "not weighed in full") != 2 || strings.Contains(text, "every permission") || strings.Contains(text, "to gate on") {
+			t.Errorf("a relation not weighed in full is given a verdict:\n%s", text)
+		}
+	}
+}
+
 // A schema with no write model and no validation file still gets safe-gate
 // proposals: the gates rest on the positions generated from the schema, so a
 // run on a bare schema proposes the write-model skeleton to start from. This is

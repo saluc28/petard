@@ -3,7 +3,6 @@ package zanzibar
 import (
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -268,13 +267,11 @@ func TestSafeGatesBudget(t *testing.T) {
 	model := twoConflictModel(t)
 	wm := serviceGatedW(t)
 
-	tiny := &atomic.Int64{}
-	tiny.Store(5)
-	_, limits, err := SafeGates(model, wm, nil, Options{Now: time.Unix(0, 0), budget: tiny})
+	_, limits, err := SafeGates(model, wm, nil, Options{Now: time.Unix(0, 0), budget: newWorkBudget(5, maxProposalStates)})
 	if err != nil {
 		t.Fatalf("SafeGates (tiny budget): %v", err)
 	}
-	if limits.ProposalsLeftOut == 0 {
+	if limits.GatesLeftOut+limits.ProposalsLeftOut == 0 {
 		t.Error("a tiny budget should leave proposal gates unverified")
 	}
 
@@ -282,8 +279,61 @@ func TestSafeGatesBudget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SafeGates (default budget): %v", err)
 	}
-	if full.ProposalsLeftOut != 0 {
-		t.Errorf("a small model finishes within the budget, left = %d, want 0", full.ProposalsLeftOut)
+	if left := full.GatesLeftOut + full.ProposalsLeftOut; left != 0 {
+		t.Errorf("a small model finishes within the budget, left = %d, want 0", left)
+	}
+}
+
+// A walk weighs states, each a round of checks, so the pass stops at the states its
+// walks weigh as it does at its searches. A gate under test that can lower a permission
+// is decided only by a walk: with searches to spare and a single state, the pass leaves
+// gates unweighed and counts them, and the default budget finishes the same model.
+func TestSafeGatesStopsAtTheStatesItsWalksWeigh(t *testing.T) {
+	doc := &Type{
+		Name: "doc",
+		Relations: []*Relation{
+			{Name: "w", Allowed: []Allowed{{Type: "user"}}},
+			{Name: "v", Allowed: []Allowed{{Type: "user"}}},
+			{Name: "ban", Allowed: []Allowed{{Type: "user"}}},
+		},
+		Permissions: []*Permission{
+			{Name: "gate", Expr: Computed{Name: "w"}},
+			{Name: "access", Expr: Exclusion{Base: Computed{Name: "v"}, Subtracted: []Expr{Computed{Name: "ban"}}}},
+		},
+	}
+	model, err := NewModel([]*Type{{Name: "user"}, doc}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wm := serviceGatedW(t)
+
+	budget := newWorkBudget(maxProposalSearches, 1)
+	proposals, limits, err := SafeGates(model, wm, nil, Options{Now: time.Unix(0, 0), budget: budget})
+	if err != nil {
+		t.Fatalf("SafeGates (one state): %v", err)
+	}
+	if limits.GatesLeftOut == 0 {
+		t.Error("a budget of one state should leave gates unweighed")
+	}
+	// Each gate left out is counted on the relation it was not weighed for, so the report
+	// can tell that relation from one whose every permission was weighed.
+	unweighed := 0
+	for _, p := range proposals {
+		unweighed += p.Unweighed
+	}
+	if unweighed != limits.GatesLeftOut {
+		t.Errorf("the relations count %d gates not weighed, the limits %d", unweighed, limits.GatesLeftOut)
+	}
+	if budget.searches.Load() <= 0 {
+		t.Fatal("the searches ran out first, so the test does not reach the states")
+	}
+
+	_, full, err := SafeGates(model, wm, nil, Options{Now: time.Unix(0, 0)})
+	if err != nil {
+		t.Fatalf("SafeGates (default budget): %v", err)
+	}
+	if left := full.GatesLeftOut + full.ProposalsLeftOut; left != 0 {
+		t.Errorf("the default budget finishes the model, left = %d, want 0", left)
 	}
 }
 
@@ -298,10 +348,8 @@ func TestCheckTogetherBudget(t *testing.T) {
 	byGate := positionsByGate(startingPositionsForSubjects(model, opts))
 	base := phase1Proposals(t, model, wm, nil, byGate, rc, opts)
 
-	tiny := &atomic.Int64{}
-	tiny.Store(1)
 	budgeted := opts
-	budgeted.budget = tiny
+	budgeted.budget = newWorkBudget(1, maxProposalStates)
 	left, err := checkTogether(model, wm, nil, cloneProposals(base), byGate, rc, budgeted)
 	if err != nil {
 		t.Fatalf("checkTogether (budgeted): %v", err)
@@ -329,7 +377,7 @@ func phase1Proposals(t testing.TB, model *Model, wm *WriteModel, caveats CaveatE
 			if hasWriteRule(wm, ty.Name, r.Name) {
 				continue
 			}
-			p, _, err := relationGates(model, wm, caveats, ty, r, byGate, rc, opts)
+			p, err := relationGates(model, wm, caveats, ty, r, byGate, rc, opts)
 			if err != nil {
 				t.Fatalf("relationGates: %v", err)
 			}

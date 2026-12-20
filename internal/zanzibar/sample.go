@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -78,6 +79,10 @@ type Limits struct {
 	// weighed through another of their shape.
 	StartsLeftOut int
 
+	// GatesLeftOut counts the gates the proposal pass did not weigh once it spent its
+	// work budget, each a permission for a relation, shown neither safe nor unsafe.
+	GatesLeftOut int
+
 	// ProposalsLeftOut counts the safe gates whose company check did not finish once
 	// the proposal pass spent its work budget. A gate still shown safe among them
 	// was not held against the others, so it may be unsafe in their company.
@@ -91,6 +96,7 @@ func (l *Limits) Add(other Limits) {
 	l.HoldingsLeftOut += other.HoldingsLeftOut
 	l.SupposedLeftOut += other.SupposedLeftOut
 	l.StartsLeftOut += other.StartsLeftOut
+	l.GatesLeftOut += other.GatesLeftOut
 	l.ProposalsLeftOut += other.ProposalsLeftOut
 }
 
@@ -117,9 +123,17 @@ func (l Limits) Lines() []string {
 		lines = append(lines, fmt.Sprintf("%d %s a witness can link to or start from weighed through another of the same shape: a witness that needs that very object is not found",
 			l.StartsLeftOut, plural(l.StartsLeftOut, "object", "objects")))
 	}
+	var proposals []string
+	if l.GatesLeftOut > 0 {
+		proposals = append(proposals, fmt.Sprintf("%d %s not weighed",
+			l.GatesLeftOut, plural(l.GatesLeftOut, "gate", "gates")))
+	}
 	if l.ProposalsLeftOut > 0 {
-		lines = append(lines, fmt.Sprintf("%d safe %s not held against the others, past the limit of the work the proposals may take: run with -quiet for the findings alone, or supply a write model",
+		proposals = append(proposals, fmt.Sprintf("%d safe %s not held against the others",
 			l.ProposalsLeftOut, plural(l.ProposalsLeftOut, "gate", "gates")))
+	}
+	if len(proposals) > 0 {
+		lines = append(lines, strings.Join(proposals, " and ")+", past the limit of the work the proposals may take: run with -quiet for the findings alone, or supply a write model")
 	}
 	return lines
 }

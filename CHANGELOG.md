@@ -249,6 +249,12 @@
   model and report each rule with the name the schema lacks, and the name it most likely meant or
   the names there are. They stop the same way on a creation that writes an object other than
   `{created}`, `{creator}` or a type of its `on`, which wrote nothing.
+- The safe-gate proposals of `petard analyze` and `-questions` could run for hours on a large
+  schema, and for more than five minutes on a small one where a write can lower a permission, such
+  as a role binding whose permissions intersect the role with the subject. They now stop at a limit
+  of the work they may take. The run marks a relation it did not weigh in full, and says how many
+  gates it did not weigh and how many gates shown safe it did not hold against the others. The
+  findings are not part of that work and are reported in full; `-quiet` leaves the proposals out.
 
 ## [0.6.0] - 2026-10-23
 

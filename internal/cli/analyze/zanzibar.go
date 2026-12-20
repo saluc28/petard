@@ -279,6 +279,9 @@ func printProposals(out io.Writer, groups []schemaProposals, style render.Style)
 			switch {
 			case len(p.Safe) > 0:
 				fmt.Fprintf(tw, "  %s\t%s\tsafe to gate on %s\n", rel, reach, strings.Join(p.Safe, ", "))
+			case p.Unweighed > 0:
+				// A permission left out may be a safe gate, so the relation gets no verdict.
+				fmt.Fprintf(tw, "  %s\t%s\tnot weighed in full, past the work limit\n", rel, reach)
 			case len(p.Unsafe) > 0:
 				fmt.Fprintf(tw, "  %s\t%s\tno safe gate: every permission lets a coalition escalate\n", rel, reach)
 			case len(p.Raises) > 0:
