@@ -133,6 +133,20 @@ func TestDecisiveTextNamesWhoMayMakeTheWrite(t *testing.T) {
 			step: madeInDoc,
 			want: "whoever holds comment on doc may create folder writing doc#viewer, through POST /folders",
 		},
+		{
+			name: "a birth",
+			step: WriteStep{Creation: &CreationRule{Creates: "agent", Gate: Gate{Anyone: true}, Via: "POST /agents"}, Created: object("agent:created-0")},
+			want: "anyone may create agent, through POST /agents",
+		},
+		{
+			name: "a birth in an object",
+			step: WriteStep{
+				Creation: &CreationRule{Creates: "agent", Gate: Gate{Anyone: true}, On: []OnSpec{{Type: "project", Gate: Gate{Holds: "manage"}}}},
+				Created:  object("agent:created-0"),
+				On:       map[string]Object{"project": object("project:p")},
+			},
+			want: "whoever holds manage on project may create agent",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -290,6 +304,59 @@ func TestARaiseMadeOnlyByACreationIsReported(t *testing.T) {
 	want := []string{"anyone may create folder writing doc#parent, through POST /folders"}
 	if !slices.Equal(causes, want) {
 		t.Errorf("PTD-ZAN-004 on doc#view told under %q, want %q", causes, want)
+	}
+}
+
+// A raise a birth makes alone, an agent every agent's grant reaches, is a finding, told
+// under the creation and headed by the grant it joins.
+func TestARaiseABirthMakesIsReported(t *testing.T) {
+	wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Creates: []*CreationRule{{
+		Creates: "agent",
+		Gate:    Gate{Anyone: true},
+		Via:     "POST /agents",
+	}}}
+	sample := Sample{
+		Model:         everyAgent(t),
+		Relationships: []Relationship{rel("doc:d", "owner", "user:olivia"), rel("doc:d", "viewer", "agent:*")},
+		Now:           time.Unix(0, 0),
+	}
+	var got []string
+	for _, m := range Run(sample, wm) {
+		if m.Raise != nil && m.Raise.Type == "doc" && m.Raise.Permission == "view" {
+			got = append(got, m.PatternID+" | "+m.Raise.Kind+" | "+m.Raise.Cause)
+		}
+	}
+	want := []string{"PTD-ZAN-005 | a grant to every agent the coalition can create | anyone may create agent, through POST /agents"}
+	if !slices.Equal(got, want) {
+		t.Errorf("doc#view told as %q, want %q", got, want)
+	}
+}
+
+// An assumable identity is a group the coalition joins: by a write into it, or, for every
+// object of a type, by making one, and the heading says which.
+func TestCategoryPhraseSaysHowAGroupIsJoined(t *testing.T) {
+	tests := []struct {
+		name string
+		step WriteStep
+		want string
+	}{
+		{
+			name: "a join",
+			step: WriteStep{Relationship: rel("team:t", "member", "user:mallory"), Rule: &WriteRule{Gate: Gate{Anyone: true}}},
+			want: "a group the coalition can join",
+		},
+		{
+			name: "a birth",
+			step: WriteStep{Creation: &CreationRule{Creates: "agent", Gate: Gate{Anyone: true}}, Created: object("agent:created-0")},
+			want: "a grant to every agent the coalition can create",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := categoryPhrase(CategoryAssumableIdentity, tt.step); got != tt.want {
+				t.Errorf("categoryPhrase() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

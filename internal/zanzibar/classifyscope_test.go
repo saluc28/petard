@@ -10,7 +10,7 @@ import (
 
 // classifySig renders a classified escalation so two runs can be compared as
 // sets: the category, the object and permission it raises, the levels, and the
-// decisive write. Scoping may only drop a target no write can reach, so the two
+// decisive write. Scoping may only drop a target no write or birth can reach, so the two
 // runs must agree on all of these.
 func classifySig(c ClassifiedEscalation) string {
 	dw := c.DecisiveWrite

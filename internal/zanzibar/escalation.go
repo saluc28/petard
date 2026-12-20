@@ -46,6 +46,12 @@ type WriteStep struct {
 	On map[string]Object
 }
 
+// isBirth reports whether a step is the birth of an object: a step of a creation
+// that writes no tuple, only brings the object it makes into the coalition.
+func (w WriteStep) isBirth() bool {
+	return w.Creation != nil && w.Relationship.Relation == ""
+}
+
 // Escalation is a permission a coalition can raise on an object that existed
 // before it started, with the shortest witness that does it. It is what the
 // findings of the engine are built on: the decisive write classifies the
@@ -115,11 +121,11 @@ func Escalations(model *Model, wm *WriteModel, caveats CaveatEvaluator, start []
 
 // escalationsScoped is Escalations with an optional scope. When scope is
 // non-nil, only the pre-existing targets whose permission is in it are weighed
-// for a raise; a permission that cannot read anything the write model changes
-// can never rise, so SafeGates passes the set that can, which on a type with
-// many permissions is far fewer than all of them (raisableIndex). A nil scope
-// weighs every target, the behavior the findings path and the graph keep, so
-// what they report is unchanged.
+// for a raise; a permission that reads nothing the write model writes, and no
+// relation a birth joins (joinedByBirth), can never rise, so SafeGates, the
+// findings path and the graph pass the set that can, which on a type with many
+// permissions is far fewer than all of them (raisableIndex). A nil scope weighs
+// every target, the behavior Escalations keeps for its callers.
 func escalationsScoped(model *Model, wm *WriteModel, caveats CaveatEvaluator, start []Relationship, coalition []Object, scope map[permRef]bool, opts Options) ([]Escalation, error) {
 	// The proposal pass counts each scoped search against its budget, whether the
 	// search saturates or walks, so the budget bounds the pass by the one measure

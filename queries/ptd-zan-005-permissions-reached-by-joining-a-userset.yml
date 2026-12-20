@@ -6,7 +6,8 @@ platforms:
 category: Assumable identity
 description: >
   The permissions a coalition raises by writing itself into a userset the object already grants
-  to, taking on the access the userset carries.
+  to, or by creating an object of a type a wildcard on it grants to, taking on the access the group
+  carries.
 query: |-
   MATCH p = (:PTD_Principal)-[e:PTD_CanEscalateTo]->(:PTD_Resource)
   WHERE 'PTD-ZAN-005' IN e.patterns

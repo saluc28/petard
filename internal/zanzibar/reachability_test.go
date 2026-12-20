@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // raisesOf reads the permissions a write to one relation could raise out of the
@@ -110,6 +111,82 @@ func TestSafeGatesScopingMatchesUnscoped(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A birth changes what a relation grants the coalition without a tuple being written:
+// the object it makes holds every relation that admits a wildcard of its type, wherever
+// the wildcard is stored. The scope keeps the permissions that read such a relation,
+// directly, through a group it lists the members of, or across an arrow to the object
+// that stores it, so scoping drops no raise a birth makes.
+func TestScopingKeepsWhatABirthRaises(t *testing.T) {
+	wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Creates: []*CreationRule{{Creates: "agent", Gate: Gate{Anyone: true}}}}
+	opts := Options{Now: time.Unix(0, 0)}
+	tests := []struct {
+		name  string
+		model func(*testing.T) *Model
+		start []Relationship
+	}{
+		{
+			name:  "a wildcard on the object",
+			model: everyAgent,
+			start: []Relationship{rel("doc:d", "viewer", "agent:*")},
+		},
+		{
+			name:  "a wildcard on a group the object grants to",
+			model: everyAgent,
+			start: []Relationship{rel("group:g", "member", "agent:*"), rel("doc:d", "viewer", "group:g#member")},
+		},
+		{
+			name:  "a wildcard on a folder the object reads across an arrow",
+			model: agentFolders,
+			start: []Relationship{rel("folder:f", "viewer", "agent:*"), rel("doc:d", "parent", "folder:f")},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			model := tt.model(t)
+			scope := newReach(model, wm).scopeOf(model, wm)
+			if scope == nil {
+				t.Fatal("expected a resolvable scope for this write model")
+			}
+			coalition := []Object{object("user:mallory")}
+			scoped, err := escalationsScoped(model, wm, nil, tt.start, coalition, scope, opts)
+			if err != nil {
+				t.Fatalf("scoped: %v", err)
+			}
+			unscoped, err := escalationsScoped(model, wm, nil, tt.start, coalition, nil, opts)
+			if err != nil {
+				t.Fatalf("unscoped: %v", err)
+			}
+			if len(unscoped) == 0 {
+				t.Fatal("test is vacuous: the search with no scope found no raise to compare against")
+			}
+			if got, want := escSigs(scoped), escSigs(unscoped); !slices.Equal(got, want) {
+				t.Errorf("scoping dropped a raise a birth makes:\n scoped:   %v\n unscoped: %v", got, want)
+			}
+		})
+	}
+}
+
+// agentFolders is a document that grants view to whoever views the folder it is filed
+// in, and a folder whose viewers can be every agent.
+func agentFolders(t *testing.T) *Model {
+	t.Helper()
+	folder := &Type{
+		Name:        "folder",
+		Relations:   []*Relation{{Name: "viewer", Allowed: []Allowed{{Type: "user"}, {Type: "agent", Wildcard: true}}}},
+		Permissions: []*Permission{{Name: "view", Expr: Computed{Name: "viewer"}}},
+	}
+	doc := &Type{
+		Name:        "doc",
+		Relations:   []*Relation{{Name: "parent", Allowed: []Allowed{{Type: "folder"}}}},
+		Permissions: []*Permission{{Name: "view", Expr: Arrow{Through: "parent", Target: "view"}}},
+	}
+	m, err := NewModel([]*Type{{Name: "user"}, {Name: "agent"}, folder, doc}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
 }
 
 // wideFlatModel is a type carrying many permissions, each fed by its own

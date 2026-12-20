@@ -132,9 +132,9 @@
   type nested in itself such as a workspace inside a workspace, is still bounded, by the starting
   depth.
 - `petard analyze` and `petard export` weigh a SpiceDB schema's findings only against the
-  permissions a write under the model could raise, not every permission its type declares. On a
-  type with many permissions this is most of them, so a findings run is markedly faster on large
-  schemas; the findings are the same ones.
+  permissions the writes and creations of the write model could raise, not every permission its
+  type declares. On a type with many permissions this is most of them, so a findings run is
+  markedly faster on large schemas; the findings are the same ones.
 
 ### Fixed
 
@@ -234,6 +234,12 @@
   own gate, often `anyone`, though its `on` entries ask a permission. Each step now names the
   permissions those entries ask, by type, `whoever holds edit on folder`, and so does the heading
   of a raise a creation makes.
+- A raise a creation makes through a wildcard was found and not reported. A new object is one of
+  the objects a wildcard of its type stands for, so where the relationships hold
+  `doc:d#viewer@agent:*` and the write model lets anyone create an agent, the creator makes one and
+  views the document, though no tuple is written. It is reported as `PTD-ZAN-005` under the
+  creation, `anyone may create agent`, with the heading "a grant to every agent the coalition can
+  create". `petard export` draws it as well. A creation marked `intended` is not reported.
 
 ## [0.6.0] - 2026-10-23
 

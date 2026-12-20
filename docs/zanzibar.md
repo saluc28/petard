@@ -180,7 +180,7 @@ how to have the product's own checker confirm it.
 | `PTD-ZAN-002` | a deny an exclusion keeps, lifted by deleting the tuple it subtracts or, in SpiceDB, by a touch that writes it again in a weaker form or a link that makes an `.all()` it subtracts false |
 | `PTD-ZAN-003` | a relation granted to every object of a type at once, through a wildcard subject |
 | `PTD-ZAN-004` | an object linked across an arrow to one the coalition holds a permission on |
-| `PTD-ZAN-005` | a group an object grants to, a userset or an object it reads, which the coalition can join |
+| `PTD-ZAN-005` | a group an object grants to, a userset or an object it reads, which the coalition can join, or a wildcard of a type it can create |
 | `PTD-ZAN-006` | a gated write that grants to another a right the writer never held |
 | `PTD-ZAN-007` | a weaker permission gating the write of a stronger one into the object |
 | `PTD-ZAN-008` | a subject writing itself a relation behind a gate that needs no permission |
@@ -208,8 +208,9 @@ object that was there before it started. The engine runs a closure from the star
 relationships of the validation file or the store file and the positions generated from the schema, and labels each
 escalation it finds by its decisive write, the write after which the permission rises (section 7.1
 of the definitions): a delete, a rewrite or a link under an exclusion, a wildcard subject, an arrow
-link to a controlled object, a userset join, a grant written for another, and a self-write behind a
-permission or an open gate. They rest on the write model and are reported only with one, since who
+link to a controlled object, a userset join or the creation of an object a stored wildcard grants
+to, a grant written for another, and a self-write behind a permission or an open gate. They rest on
+the write model and are reported only with one, since who
 writes a relation is not in the schema. The report puts them under the rule behind their decisive
 write, a write rule or a creation, the one that opens the most first, since a rule is what somebody
 changes. A raise
@@ -416,9 +417,13 @@ creates:
 
 A `creates` entry holds `creates`, a `gate`, an optional `on` (the objects it is made in, each
 with its own gate), `writes`, the tuples it writes, where `{created}` stands for the object just
-made and `{creator}` for the coalition that made it, and `evidence`, as a write rule does. A tuple
-it writes on an object it is made in is weighed as a write rule's write of it would be, by the
-creator and behind the gate of that `on` entry, so a raise can rest on a creation alone.
+made and `{creator}` for the coalition that made it, and `via`, `note`, `intended` and `evidence`,
+as a write rule does. A tuple it writes on an object it is made in is weighed as a write rule's
+write of it would be, by the creator and behind the gate of that `on` entry, so a raise can rest on
+a creation alone. So can the new object itself. It is one of the objects a wildcard of its type
+stands for, so where the relationships hold `doc:d#viewer@agent:*`, the agent a coalition creates
+holds the view of the document, though no tuple names it. That raise is reported as `PTD-ZAN-005`
+under the creation, unless the creation is marked `intended`.
 
 ## Evidence in the source
 

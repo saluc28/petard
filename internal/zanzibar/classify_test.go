@@ -458,6 +458,153 @@ func TestClassifyLabelsARaiseMadeOnlyByCreations(t *testing.T) {
 	}
 }
 
+// everyAgent is a document that grants view to its owner and to its viewers, every agent
+// and the members of a group among them, a group that can hold every agent, and a project
+// whose managers may make agents in it: enough for a raise to rest on a birth alone.
+func everyAgent(t *testing.T) *Model {
+	t.Helper()
+	agent := &Type{Name: "agent", Relations: []*Relation{{Name: "owner", Allowed: []Allowed{{Type: "user"}}}}}
+	group := &Type{Name: "group", Relations: []*Relation{{Name: "member", Allowed: []Allowed{{Type: "user"}, {Type: "agent", Wildcard: true}}}}}
+	project := &Type{
+		Name:        "project",
+		Relations:   []*Relation{{Name: "admin", Allowed: []Allowed{{Type: "user"}}}},
+		Permissions: []*Permission{{Name: "manage", Expr: Computed{Name: "admin"}}},
+	}
+	doc := &Type{
+		Name: "doc",
+		Relations: []*Relation{
+			{Name: "owner", Allowed: []Allowed{{Type: "user"}}},
+			{Name: "viewer", Allowed: []Allowed{{Type: "user"}, {Type: "agent", Wildcard: true}, {Type: "group", Relation: "member"}}},
+		},
+		Permissions: []*Permission{{Name: "view", Expr: Union{Children: []Expr{Computed{Name: "owner"}, Computed{Name: "viewer"}}}}},
+	}
+	m, err := NewModel([]*Type{{Name: "user"}, agent, group, project, doc}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// A creation can bring in an object that a grant of the starting state already
+// reaches: a wildcard of its type, on the object or on a group the object grants to.
+// The birth is then all the raise rests on. It is labeled an assumable identity, with
+// the birth as the decisive write: every agent is an identity the document trusts,
+// and the coalition becomes one by making an agent. A coalition that already is one
+// raises nothing, and neither does a creation the write model marks intended.
+func TestClassifyLabelsARaiseABirthMakes(t *testing.T) {
+	anyone := Gate{Anyone: true}
+	makeAgent := &CreationRule{Creates: "agent", Gate: anyone}
+	ownedAgent := &CreationRule{Creates: "agent", Gate: anyone, Writes: []CreationWrite{
+		{Resource: CreatedPlaceholder, Relation: "owner", Subject: CreatorPlaceholder},
+	}}
+	agentInProject := &CreationRule{Creates: "agent", Gate: anyone, On: []OnSpec{{Type: "project", Gate: Gate{Holds: "manage"}}}}
+	makeProject := &CreationRule{Creates: "project", Gate: anyone, Writes: []CreationWrite{
+		{Resource: CreatedPlaceholder, Relation: "admin", Subject: CreatorPlaceholder},
+	}}
+	everyAgentViews := []Relationship{rel("doc:d", "viewer", "agent:*")}
+
+	tests := []struct {
+		name      string
+		creates   []*CreationRule
+		start     []Relationship
+		coalition string
+		birth     *CreationRule // the creation whose birth the raise rests on, nil for none
+	}{
+		{
+			name:      "a wildcard on the object",
+			creates:   []*CreationRule{makeAgent},
+			start:     everyAgentViews,
+			coalition: "user:mallory",
+			birth:     makeAgent,
+		},
+		{
+			name:      "a wildcard on a group the object grants to",
+			creates:   []*CreationRule{makeAgent},
+			start:     []Relationship{rel("group:g", "member", "agent:*"), rel("doc:d", "viewer", "group:g#member")},
+			coalition: "user:mallory",
+			birth:     makeAgent,
+		},
+		{
+			name:      "a creation that also writes on what it makes",
+			creates:   []*CreationRule{ownedAgent},
+			start:     everyAgentViews,
+			coalition: "user:mallory",
+			birth:     ownedAgent,
+		},
+		{
+			name:      "a creation behind a gate another birth passes",
+			creates:   []*CreationRule{agentInProject, makeProject},
+			start:     everyAgentViews,
+			coalition: "user:mallory",
+			birth:     agentInProject,
+		},
+		{
+			name:      "a coalition that already is an agent",
+			creates:   []*CreationRule{makeAgent},
+			start:     everyAgentViews,
+			coalition: "agent:mallory",
+		},
+		{
+			name:      "a creation marked intended",
+			creates:   []*CreationRule{{Creates: "agent", Gate: anyone, Intended: true}},
+			start:     everyAgentViews,
+			coalition: "user:mallory",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Creates: tt.creates}
+			cs, err := Classify(everyAgent(t), wm, nil, tt.start, []Object{object(tt.coalition)}, Options{Now: time.Unix(0, 0)})
+			if err != nil {
+				t.Fatalf("Classify: %v", err)
+			}
+			got := categoriesOn(cs, object("doc:d"), "view")
+			if tt.birth == nil {
+				if len(got) != 0 {
+					t.Fatalf("categories on doc:d#view = %v, want none", got)
+				}
+				return
+			}
+			if !slices.Equal(got, []Category{CategoryAssumableIdentity}) {
+				t.Fatalf("categories on doc:d#view = %v, want only %s", got, CategoryAssumableIdentity)
+			}
+			for _, c := range cs {
+				if c.Object != object("doc:d") || c.Permission != "view" {
+					continue
+				}
+				if dw := c.DecisiveWrite; dw.Creation != tt.birth || !dw.isBirth() {
+					t.Errorf("decisive write = %+v, want the birth of the agent", dw)
+				}
+			}
+		})
+	}
+}
+
+// A birth behind a gate a rule write passes, the coalition making itself the admin of a
+// project that may make agents, is told under that write, the nearest write on an object
+// the coalition did not make: changing that rule closes this raise and the one the write
+// makes on the project itself.
+func TestClassifyTellsABirthBehindAGateUnderTheWriteThatOpensIt(t *testing.T) {
+	admin := &WriteRule{Resource: "project", Relation: "admin", Operations: []Operation{Create}, Gate: Gate{Anyone: true}, Subject: SubjectSpec{Self: true}}
+	wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes",
+		Writes:  []*WriteRule{admin},
+		Creates: []*CreationRule{{Creates: "agent", Gate: Gate{Anyone: true}, On: []OnSpec{{Type: "project", Gate: Gate{Holds: "manage"}}}}},
+	}
+	start := []Relationship{rel("doc:d", "viewer", "agent:*"), rel("project:p", "admin", "user:olivia")}
+	cs, err := Classify(everyAgent(t), wm, nil, start, []Object{object("user:mallory")}, Options{Now: time.Unix(0, 0)})
+	if err != nil {
+		t.Fatalf("Classify: %v", err)
+	}
+	if got := categoriesOn(cs, object("doc:d"), "view"); !slices.Equal(got, []Category{CategoryAssumableIdentity}) {
+		t.Fatalf("categories on doc:d#view = %v, want only %s", got, CategoryAssumableIdentity)
+	}
+	for _, c := range cs {
+		if c.Object == object("doc:d") && c.Permission == "view" && c.DecisiveWrite.Rule != admin {
+			t.Errorf("decisive write = %+v, want the rule write that makes the coalition an admin", c.DecisiveWrite)
+		}
+	}
+}
+
 // A write on a folder the coalition made, joining it after filing a document in it,
 // changes no object that was there, whether a creation made in the folder writes it or
 // a rule does. A raise that ends with one is labeled only by the rule write that files

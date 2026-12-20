@@ -55,9 +55,10 @@ type ClassifiedEscalation struct {
 	// write of the witness in the usual case, but when that write only builds
 	// objects the coalition made, it is the write in the witness that links the
 	// pre-existing object instead, the write the category describes: a write on
-	// an object the coalition did not make, by a rule or by a creation. A report
-	// names this write, so its heading and its "written by" line agree even when
-	// the witness order left a setup write at the end.
+	// an object the coalition did not make, by a rule or by a creation. Where
+	// there is none, it is the birth that ends the witness. A report names this
+	// write, so its heading and its "written by" line agree even when the witness
+	// order left a setup write at the end.
 	DecisiveWrite WriteStep
 
 	// DefeatsExpiry marks a raise whose decisive write sets a relationship the
@@ -79,12 +80,13 @@ func Classify(model *Model, wm *WriteModel, caveats CaveatEvaluator, start []Rel
 }
 
 // classifyScoped is Classify with an optional reach scope, the set of
-// permissions a write under the model could raise. The findings path passes it
-// so a pre-existing target no write can reach is not weighed, which on a type
-// with many permissions is most of them; a nil scope weighs every target, the
-// behavior Classify keeps for its callers and the graph. The escalations found
-// are the same either way: a target outside the scope cannot rise, so it yields
-// no finding, which escalationsScoped and the SafeGates scoping rest on alike.
+// permissions a write or a birth under the model could raise. The findings path
+// and the graph pass it, so a pre-existing target neither can reach is not
+// weighed, which on a type with many permissions is most of them; a nil scope
+// weighs every target, the behavior Classify keeps for its callers. The
+// escalations found are the same either way: a target outside the scope cannot
+// rise, so it yields no finding, which escalationsScoped and the SafeGates
+// scoping rest on alike.
 func classifyScoped(model *Model, wm *WriteModel, caveats CaveatEvaluator, start []Relationship, coalition []Object, scope map[permRef]bool, opts Options) ([]ClassifiedEscalation, error) {
 	escs, err := escalationsScoped(model, wm, caveats, start, coalition, scope, opts)
 	if err != nil {
@@ -126,10 +128,13 @@ func classifyScoped(model *Model, wm *WriteModel, caveats CaveatEvaluator, start
 // is read instead from the write in the witness that links the pre-existing
 // object, and that write is returned so a report names it. The link is a write
 // on an object the coalition did not make, by a rule or by a creation, a tuple
-// a creation writes being read as a rule write of it would be (classifyStep). A
-// delete that takes a loop away matches no row either, and is passed over the
-// same way. The rows are checked in order, so the first match wins and the
-// categories need not be mutually exclusive.
+// a creation writes being read as a rule write of it would be (classifyStep).
+// Where no write labels the raise and a birth ends the witness, the birth is the
+// decisive write and the raise an assumable identity: the object it brings in
+// holds the permission through a wildcard of its type. A delete that takes a
+// loop away matches no row either, and is passed over the same way. The rows
+// are checked in order, so the first match wins and the categories need not be
+// mutually exclusive.
 func (e *engine) classify(esc Escalation) (Category, WriteStep, bool, error) {
 	step, ok := esc.Decisive()
 	if !ok {
@@ -143,10 +148,10 @@ func (e *engine) classify(esc Escalation) (Category, WriteStep, bool, error) {
 	// The last write only builds objects the coalition made and is none of the
 	// eight kinds, or it is a delete that takes away a loop that held a check
 	// down, which only gives back what the relationships grant. A raise on a
-	// pre-existing object rests on another write, one on an object the coalition
-	// did not make; the witness holds one, but the order can leave a setup write
-	// at the end. Scan back from the last so the write nearest the raise is
-	// labeled.
+	// pre-existing object then rests on another write, one on an object the
+	// coalition did not make, when the witness holds one, and the order can leave
+	// a setup write at the end. Scan back from the last so the write nearest the
+	// raise is labeled.
 	for i := len(esc.Writes) - 1; i >= 0; i-- {
 		w := esc.Writes[i]
 		if w.onlyBuildsCreated(created) || w.Unloop {
@@ -159,6 +164,15 @@ func (e *engine) classify(esc Escalation) (Category, WriteStep, bool, error) {
 		if ok {
 			return cat, w, true, nil
 		}
+	}
+	// No write labels the raise and a birth ends the witness, so the birth made it. No
+	// stored tuple names the object a birth brings in, so it holds the permission
+	// through a wildcard of its type the starting state stores, on the object under
+	// attack, on a group that object grants to or on an object it reads across an
+	// arrow. Every object of the type is an identity the object under attack
+	// trusts, and the coalition assumes it by making one.
+	if step.isBirth() {
+		return CategoryAssumableIdentity, step, true, nil
 	}
 	return "", WriteStep{}, false, nil
 }
@@ -238,8 +252,7 @@ func (e *engine) classifyStep(esc Escalation, step WriteStep, i int) (Category, 
 // witness made, which created holds, whether a rule or a creation writes it.
 // Such a write matches no row of the table: a raise on a pre-existing object is
 // read from a write on an object the coalition did not make. A raise whose
-// witness holds only such writes, as a birth that a wildcard of the starting
-// state grants to, is not classified.
+// witness holds only such writes rests on a birth, which classify labels.
 func (w WriteStep) onlyBuildsCreated(created map[Object]bool) bool {
 	return w.Relationship.Relation == "" || created[w.Relationship.Resource]
 }

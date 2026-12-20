@@ -1,11 +1,13 @@
 package zanzibar
 
+import "slices"
+
 // This file works out, from a model alone, which permissions a write to a given
 // relation could raise. SafeGates uses it to skip, in each gate check, the
 // permissions that cannot change from the write under test: a permission that
-// reads nothing the coalition can write can never rise, so checking it finds
-// nothing (section 6 of the definitions). The proposals are identical to
-// checking every permission, only the dead checks are left out.
+// reads nothing the coalition can write, and no relation a birth joins, can never
+// rise, so checking it finds nothing (section 6 of the definitions). The proposals
+// are identical to checking every permission, only the dead checks are left out.
 //
 // The reach is a sound over-approximation. It follows every branch of a
 // permission, every arrow into the types it reaches, and every userset a
@@ -170,6 +172,26 @@ func writableRelations(model *Model, wm *WriteModel) ([]relRef, bool) {
 	return refs, resolved
 }
 
+// joinedByBirth is every relation that admits a wildcard of a type the write model
+// creates. An object a creation makes is one of the objects such a wildcard stands
+// for, so it holds the relation wherever the wildcard is stored: a birth changes
+// what the relation grants the coalition without writing a tuple of it.
+func joinedByBirth(model *Model, wm *WriteModel) []relRef {
+	made := map[string]bool{}
+	for _, c := range wm.Creates {
+		made[c.Creates] = true
+	}
+	var refs []relRef
+	for _, t := range model.Types {
+		for _, r := range t.Relations {
+			if slices.ContainsFunc(r.Allowed, func(a Allowed) bool { return a.Wildcard && made[a.Type] }) {
+				refs = append(refs, relRef{typ: t.Name, name: r.Name})
+			}
+		}
+	}
+	return refs
+}
+
 // raisableScope is the set of permissions a coalition could raise by writing any
 // of the given relations, read off the index. It is the permissions SafeGates
 // need check for a raise; the rest cannot change from those writes.
@@ -202,12 +224,13 @@ func newReach(model *Model, wm *WriteModel) reach {
 }
 
 // scopeOf is the permissions a run under wm need check for a raise: those a
-// write wm allows could reach. It is nil when the model cannot be scoped
+// write wm allows could reach, and those a birth could, through a wildcard of the
+// type it makes (joinedByBirth). It is nil when the model cannot be scoped
 // soundly, which leaves every permission to be checked.
 func (rc reach) scopeOf(model *Model, wm *WriteModel) map[permRef]bool {
 	if !rc.resolved {
 		return nil
 	}
 	writable, _ := writableRelations(model, wm)
-	return raisableScope(rc.index, writable)
+	return raisableScope(rc.index, append(writable, joinedByBirth(model, wm)...))
 }

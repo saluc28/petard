@@ -160,6 +160,23 @@ func TestEscalationGraph(t *testing.T) {
 				"PTD_CanPerform user:olivia -> doc:d map[permissions:[comment view]]",
 			},
 		},
+		{
+			// A birth writes no attribute, so a raise it makes alone, an agent the
+			// document's grant to every agent reaches, is an escalation with no write edge.
+			name:          "a raise a birth makes",
+			model:         everyAgent,
+			relationships: []Relationship{rel("doc:d", "owner", "user:olivia"), rel("doc:d", "viewer", "agent:*")},
+			creates:       []*CreationRule{{Creates: "agent", Gate: Gate{Anyone: true}, Via: "POST /agents"}},
+			nodes: []string{
+				"PTD_Principal user:attacker",
+				"PTD_Resource doc:d",
+				"PTD_Principal user:olivia",
+			},
+			edges: []string{
+				"PTD_CanEscalateTo user:attacker -> doc:d map[patterns:[PTD-ZAN-005] permissions:[view]]",
+				"PTD_CanPerform user:olivia -> doc:d map[permissions:[view]]",
+			},
+		},
 	}
 
 	for _, tt := range tests {

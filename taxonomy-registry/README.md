@@ -429,7 +429,7 @@ find, the pattern is not verifiable and stays `status: draft`.
 | `PTD-ZAN-002` | FAIL-OPEN-ON-ABSENCE | zanzibar | finding | | `verified`, deleting a tuple an exclusion subtracts, rewriting it in a weaker form, or linking one more object to an arrow with `all` it subtracts lifts the deny it kept |
 | `PTD-ZAN-003` | GLOBAL-SWITCH | zanzibar | finding | | `verified`, a wildcard subject grants a relation to every object of a type at once |
 | `PTD-ZAN-004` | TRANSITIVE-GRANT | zanzibar | finding | | `verified`, an arrow links an object to one the coalition holds a permission on |
-| `PTD-ZAN-005` | ASSUMABLE-IDENTITY | zanzibar | finding | | `verified`, joining a group an object grants to takes on its access |
+| `PTD-ZAN-005` | ASSUMABLE-IDENTITY | zanzibar | finding | | `verified`, joining a group an object grants to, or creating an object of a type it grants to through a wildcard, takes on its access |
 | `PTD-ZAN-006` | DELEGATION-NOT-NARROWED | zanzibar | finding | | `verified`, a gated write grants to another a right the writer never held |
 | `PTD-ZAN-007` | SPLIT-GRANT | zanzibar | finding | | `verified`, a weaker permission gates writing a stronger one into the object |
 | `PTD-ZAN-008` | ATTR-SELF-WRITE | zanzibar | finding | | `verified`, a subject writes itself a relation behind an open gate |

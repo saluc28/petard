@@ -123,6 +123,33 @@ func TestAProofAsksTheGateOfACreation(t *testing.T) {
 	}
 }
 
+// A raise a birth makes alone is held by the object the birth brings in, which no tuple
+// names: the wildcard the start stores grants it. The proof asks the check on that
+// object, after the birth, over the store the start holds.
+func TestAProofOfABirthAsksTheObjectItMakes(t *testing.T) {
+	wm := &WriteModel{SchemaVersion: 1, Kind: "relationship-writes", Creates: []*CreationRule{{Creates: "agent", Gate: Gate{Anyone: true}}}}
+	start := []Relationship{rel("doc:d", "viewer", "agent:*")}
+	s := Sample{Model: everyAgent(t), Relationships: start, Now: time.Unix(0, 0)}
+	proof := proofOfOne(t, s, wm, Object{Type: "user", ID: "mallory"}, "view")
+
+	if len(proof.States) != 2 {
+		t.Fatalf("%d states, want the one before the birth and the one after: %+v", len(proof.States), proof.States)
+	}
+	before, after := proof.States[0], proof.States[1]
+	if want := []string{"doc:d#view@user:mallory no"}; !slices.Equal(checksOf(before), want) {
+		t.Errorf("before the birth it asks %v, want %v", checksOf(before), want)
+	}
+	if want := []string{"create agent:created-0 (anyone)"}; !slices.Equal(after.Made, want) {
+		t.Errorf("the last state says %v, want %v", after.Made, want)
+	}
+	if !slices.Equal(after.Relationships, start) {
+		t.Errorf("the last state holds %v, want the start %v: a birth writes no tuple", after.Relationships, start)
+	}
+	if want := []string{"doc:d#view@agent:created-0 yes"}; !slices.Equal(checksOf(after), want) {
+		t.Errorf("after the birth it asks %v, want %v", checksOf(after), want)
+	}
+}
+
 // What has expired when the analysis reads the store is not in it, for the checker
 // and for the product alike.
 func TestAProofLeavesOutWhatHasExpired(t *testing.T) {

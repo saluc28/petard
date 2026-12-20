@@ -6,7 +6,9 @@ title: Joining a group an object grants to takes on its access
 closes: >
   A userset a relation grants to that no coalition can join keeps its members fixed. A write rule
   on the userset's relation, open to a coalition subject, is what lets it in, so a userset with no
-  such rule closes the pattern.
+  such rule closes the pattern. A wildcard subject, `agent:*`, grants to every object of its type,
+  one made later among them. There a creation rule for the type, open to a coalition subject, lets
+  the coalition in, and a type no coalition can create closes the pattern.
 engine: zanzibar
 front_ends: [spicedb, openfga]
 status: verified
@@ -27,21 +29,26 @@ category:
     the layer that decides who can become it is the write model for the userset's own relation. A
     relationship grants to the members of the userset, so a subject that can be written into the
     userset takes on the grant. Another object a permission reads across an arrow is such a group
-    too: an org whose members view its documents. The identity is not assumed in a layer the schema
-    cannot see; it is assumed by a write the write model names.
+    too: an org whose members view its documents. So is a wildcard subject, `agent:*`, whose members
+    are every object of its type. A coalition joins it by creating an object of the type, where the
+    write model has a creation rule for it. The identity is not assumed in a layer the schema cannot
+    see; it is assumed by a write or a creation the write model names.
 
 summary: >
   A relation grants to a userset, `document#viewer@team:design#member`, so the document's viewers
   are whoever is a member of the team. The write model lets a coalition join the team, and joining
   makes it a viewer of the document without the document being touched. The grant was to the team,
-  and membership of the team was open. In the fixture anyone may join any team, so the coalition
-  joins the team the roadmap grants to and reaches `view`.
+  and membership of the team was open. A grant to a wildcard, `doc#viewer@agent:*`, is a grant to a
+  group whose members are every agent, so where the write model lets the coalition create an agent,
+  it makes one and views the document, though it writes no tuple. In the fixture anyone may join
+  any team, so the coalition joins the team the roadmap grants to and reaches `view`.
 
 preconditions:
-  - capability: The coalition can write itself into a userset a relation on the object grants to
+  - capability: The coalition can write itself into a userset a relation on the object grants to, or create an object of a type the object grants to through a wildcard
     note: >
-      The write rule on the userset's own relation, `team#member`, says who may join. A userset
-      whose membership no rule lets the coalition write is one it cannot assume.
+      The write rule on the userset's own relation, `team#member`, says who may join, and a creation
+      rule for the type, `agent`, who may make one. A userset whose membership no rule lets the
+      coalition write, or a type no rule lets it create, is one it cannot assume.
 
 mechanism:
   description: >
@@ -50,7 +57,11 @@ mechanism:
     relation and checks membership there (`internal/graph/check.go:775-789` at v1.57.1, which
     matches a subject against the members a userset resolves to). The coalition writes
     `team:design#member@attacker`, becomes a member, and holds `viewer` of the document through the
-    grant the document already made to the team. The decisive write is the join.
+    grant the document already made to the team. The decisive write is the join. A relationship with
+    a wildcard subject, `doc#viewer@agent:*`, is matched by the type of the subject alone: a check
+    queries the wildcard form of the subject's type, whatever its id
+    (`internal/graph/check.go:408-414`), so an agent the coalition creates holds `viewer` though no
+    tuple names it. The decisive write is then the creation of the agent.
   example:
     validation: |
       schema: |-
@@ -105,37 +116,41 @@ detection:
     - write-model
     - relationships
   requires_note: >
-    `relationships` for the grant to the userset, which the starting state holds; `write-model` for
-    the finding, a write rule on the userset's own relation that lets the coalition join. The
-    pre-existing grant to the userset comes from the validation file or the store file, one of the
-    two starting states.
+    `relationships` for the grant to the userset or to the wildcard, which the starting state holds;
+    `write-model` for the finding, a write rule on the userset's own relation that lets the
+    coalition join, or a creation rule for the wildcard's type. The pre-existing grant comes from
+    the validation file or the store file, one of the two starting states.
   signals:
     - order: 1
       check: >
         A relation on the object admits a userset subject, and the write model lets the coalition
-        write the userset's own relation with a subject it controls.
+        write the userset's own relation with a subject it controls; or a relation admits a wildcard
+        of a type the write model lets the coalition create.
       rationale: >
         A relationship to a userset grants to its members. If the coalition can write itself into
-        that userset, it takes on the grant without the object being written.
+        that userset, it takes on the grant without the object being written. A relationship to a
+        wildcard grants to every object of its type, so making one takes on the grant the same way.
     - order: 2
       check: >
-        From a starting state where the object grants to the userset, the closure writes the
-        coalition into the userset and a permission the relation feeds rises, with the join as the
-        decisive write.
+        From a starting state where the object grants to the userset or to the wildcard, the closure
+        writes the coalition into the userset, or creates an object of the wildcard's type, and a
+        permission the relation feeds rises, with the join or the creation as the decisive write.
       rationale: >
         It is the raise, read on the model the engine builds: the permission goes from no to yes on
-        the join, and the object the grant is on is never written.
+        the join or the creation, and the object the grant is on is never written.
   requires_write_model: true
   requires_write_model_note: >
-    For the finding. That a relation grants to a userset is in the schema and the relationships;
-    that a coalition can join the userset is in the write model for the userset's relation. Without
-    it there is no join to make.
+    For the finding. That a relation grants to a userset or a wildcard is in the schema and the
+    relationships; that a coalition can join the userset is in the write model for the userset's
+    relation, and that it can make an object of the wildcard's type in a creation rule. Without them
+    there is no join to make.
 
 graph:
   emits: finding
   emits_note: >
     A finding when the write model lets a coalition write a userset's own relation, and a relation
-    on the object grants to that userset. Who may join is in the write model, not the schema.
+    on the object grants to that userset, or lets it create an object of a type a stored wildcard
+    grants to. Who may join is in the write model, not the schema.
   marks:
     - kind: PTD_CanEscalateTo
       properties: [patterns, permissions]
@@ -143,7 +158,8 @@ graph:
     The escalation is a `PTD_CanEscalateTo` from the coalition to the object it raises a
     permission on, carrying the permissions and this pattern's id. The writes behind it are
     `PTD_WrittenBy` edges on the attributes the witness wrote, which the graph holds without
-    tagging them with the pattern.
+    tagging them with the pattern. A raise a creation makes through a wildcard writes no attribute,
+    so it has no `PTD_WrittenBy` edge.
 
 false_positives:
   - condition: >
@@ -152,6 +168,13 @@ false_positives:
     discriminator: >
       Whether joining is intended is the design of the product and not in the schema. A rule marked
       `intended` in the write model is a raise by design and is not reported.
+    measurement: out-of-band
+  - condition: >
+      Anybody may create the type on purpose, a sign-up or an agent each user runs, and the access a
+      stored wildcard of the type gives is meant for every such object.
+    discriminator: >
+      Whether a new object should hold the grant is the design of the product and not in the schema.
+      A creation rule marked `intended` in the write model is a raise by design and is not reported.
     measurement: out-of-band
   - condition: >
       Only a service the coalition cannot drive writes the membership, an identity platform that
@@ -189,10 +212,15 @@ references:
       At v1.57.1, `internal/graph/check.go:775-789`: a relation with a userset subject is satisfied
       for a subject that resolves to a member of that userset, so a relationship granting to
       `team#member` grants to whoever is a member of the team.
+  - title: authzed/spicedb, how a wildcard subject is matched
+    note: >
+      At v1.57.1, `internal/graph/check.go:408-414`: a relation that admits a wildcard is checked
+      with a selector that names the subject's type and `tuple.PublicWildcard`, not the subject's
+      id, so a stored `agent:*` relationship grants to an agent created after it was written.
 
 verified:
-  date: 2026-11-01
-  tool_version: spicedb 1.56.2, zed 1.2.1, openfga 1.22.1
+  date: 2026-12-20
+  tool_version: spicedb 1.57.1, zed 1.2.1, openfga 1.23.0, fga 0.9.0
   how: >
     Over the fixture, with its write model, the engine reports a finding of `PTD-ZAN-005` on
     `document#view` and `document#access`: the roadmap grants `viewer` to the design team, the write
@@ -204,18 +232,28 @@ verified:
     its witnesses to OpenFGA v1.23.0: `Check` of a server in process does not allow the permission
     before the writes of the witness, and allows it after them. `TestOracle` holds the engine's
     answers to the same server over the fixture and OpenFGA's own test suite.
+    A creation rule for a type a stored wildcard grants to is reported the same way. With
+    `doc#viewer@agent:*` stored, or `folder#viewer@agent:*` on a folder the document reads across an
+    arrow, and a rule that lets anyone create an agent, the engine reports `PTD-ZAN-005` on
+    `doc#view` under the creation. The proofs it writes for a SpiceDB schema and for an OpenFGA model
+    pass zed v1.2.1 and `fga model test` of fga v0.9.0, `view` false for the attacker before and
+    true for the agent it creates after, and fail once the wildcard is taken out.
 
 related:
   - id: PTD-OPA-011
     note: >
       The same category in Rego, a grant on a runtime identity an enforcement point proves. There
       the identity is assumed in a layer the policy does not see; here it is a userset the write
-      model lets the coalition join.
+      model lets the coalition join, or a type it lets the coalition create.
 
 notes:
   - >
     In OpenFGA the userset is written `define viewer: [team#member]`, and a check follows a userset
     tuple to the relation it names (`internal/graph/check.go:649-800` at v1.23.0).
+  - >
+    In OpenFGA a check of a relation that admits a wildcard reads the tuples of the wildcard of the
+    user's type and allows on any of them (`internal/graph/check.go:488-543` at v1.23.0), so there
+    too an agent the coalition creates holds what a stored `agent:*` grants.
   - >
     Every relation of OpenFGA can be asked by a check, so on the fixture the report also names
     `document#viewer`, which the join raises as it raises `document#view`.

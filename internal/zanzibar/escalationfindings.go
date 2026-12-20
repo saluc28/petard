@@ -125,10 +125,11 @@ func classifiedWithin(s Sample, wm *WriteModel, work int) ([]attackerEscalation,
 	named := namedObjects(s)
 	opts := Options{Now: s.Now, maxStates: maxSearchStates, cut: &limits.SearchesStopped, taken: named}
 
-	// The reach says which permissions a write under the model could raise; it is
-	// read off the model once here and scopes every classification, so a target
-	// no write can reach is not weighed, the same saving SafeGates takes. A nil
-	// scope, when the model cannot be scoped soundly, weighs every target.
+	// The reach says which permissions a write or a birth under the model could
+	// raise; it is read off the model once here and scopes every classification,
+	// so a target neither can reach is not weighed, the same saving SafeGates
+	// takes. A nil scope, when the model cannot be scoped soundly, weighs every
+	// target.
 	scope := newReach(s.Model, wm).scopeOf(s.Model, wm)
 
 	seen := map[string]bool{}
@@ -263,7 +264,7 @@ func stepFields(w WriteStep) (verb, what, who, via string) {
 		verb, what = "delete", w.Relationship.String()
 	case w.Rewrite:
 		verb, what = "rewrite", writtenForm(w.Relationship)
-	case w.Creation != nil && w.Relationship.Relation == "":
+	case w.isBirth():
 		// A birth writes no tuple of its own, so it is named by the object it
 		// brings in.
 		verb, what = "create", w.Created.String()
@@ -348,7 +349,7 @@ func relationPosition(model *Model, w WriteStep) Position {
 // object it makes.
 func stepKey(w WriteStep) string {
 	switch {
-	case w.Creation != nil && w.Relationship.Relation == "":
+	case w.isBirth():
 		return "create:" + w.Created.String()
 	case w.Delete:
 		return "del:" + w.Relationship.String() + "@by:" + w.Writer.String()
@@ -395,6 +396,11 @@ func categoryPhrase(c Category, decisive WriteStep) string {
 	case CategoryTransitiveGrant:
 		return "linked to an object the coalition holds a permission on"
 	case CategoryAssumableIdentity:
+		if decisive.isBirth() {
+			// The group is every object of a type, which a wildcard grants to and
+			// which the coalition joins by making one (classify).
+			return "a grant to every " + decisive.Creation.Creates + " the coalition can create"
+		}
 		return "a group the coalition can join"
 	case CategoryDelegationNotNarrowed:
 		return "a grant written for another the writer lacks"
@@ -419,13 +425,16 @@ func ruleVerb(w WriteStep) string {
 
 // decisiveText describes the decisive write: who the write model lets make it,
 // what it writes or deletes, and where. A tuple a creation writes is told as the
-// creation that writes it, the rule somebody changes to close the raise.
+// creation that writes it, the rule somebody changes to close the raise, and a
+// birth as the creation alone.
 func decisiveText(dw WriteStep) string {
 	relation := dw.Relationship.Resource.Type + "#" + dw.Relationship.Relation
 	who, what, via := "a coalition subject", ruleVerb(dw)+" "+relation, ""
 	switch {
 	case dw.Rule != nil:
 		who, via = gatePhrase(dw.Rule.Gate), dw.Rule.Via
+	case dw.isBirth():
+		who, what, via = creationWho(dw.Creation), "create "+dw.Creation.Creates, dw.Creation.Via
 	case dw.Creation != nil:
 		who, what, via = creationWho(dw.Creation), "create "+dw.Creation.Creates+" writing "+relation, dw.Creation.Via
 	}
